@@ -58,9 +58,9 @@ SOLUTION_MAP = {
     "help": None,
 }
 
-# Define valid tasks and modes, ordered as they appear across the docs and Ultralytics Platform
-MODES = ("train", "val", "predict", "export", "track", "benchmark")
-TASKS = ("detect", "segment", "semantic", "depth", "classify", "pose", "obb")
+# Define valid tasks and modes
+MODES = frozenset({"train", "val", "predict", "export", "track", "benchmark"})
+TASKS = frozenset({"detect", "segment", "classify", "pose", "pose3d", "obb"})
 TASK2DATA = {
     "detect": "coco8.yaml",
     "segment": "coco8-seg.yaml",
@@ -68,6 +68,7 @@ TASK2DATA = {
     "depth": "depth8.yaml",
     "classify": "imagenet10",
     "pose": "coco8-pose.yaml",
+    "pose3d": "panoptic.yaml",
     "obb": "dota8.yaml",
 }
 TASK2CALIBRATIONDATA = {
@@ -80,13 +81,12 @@ TASK2CALIBRATIONDATA = {
     "obb": "dota128.yaml",
 }
 TASK2MODEL = {
-    "detect": "yolo26n.pt",
-    "segment": "yolo26n-seg.pt",
-    "semantic": "yolo26n-sem.pt",
-    "depth": "yolo26n-depth.pt",
-    "classify": "yolo26n-cls.pt",
-    "pose": "yolo26n-pose.pt",
-    "obb": "yolo26n-obb.pt",
+    "detect": "yolo11n.pt",
+    "segment": "yolo11n-seg.pt",
+    "classify": "yolo11n-cls.pt",
+    "pose": "yolo11n-pose.pt",
+    "pose3d": "yolov8n-pose3d.pt",
+    "obb": "yolo11n-obb.pt",
 }
 TASK2METRIC = {
     "detect": "metrics/mAP50-95(B)",
@@ -95,6 +95,7 @@ TASK2METRIC = {
     "depth": "metrics/delta1",
     "classify": "metrics/accuracy_top1",
     "pose": "metrics/mAP50-95(P)",
+    "pose3d": "metrics/mAP50-95(P)",
     "obb": "metrics/mAP50-95(B)",
 }
 
