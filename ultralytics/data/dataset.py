@@ -112,7 +112,7 @@ class YOLODataset(BaseDataset):
             ValueError: If task is 'pose' and data['kpt_shape'] is missing or invalid.
         """
         self.use_segments = task == "segment"
-        self.use_keypoints = task == "pose"
+        self.use_keypoints = (task == "pose") | (task == "pose3d")
         self.use_obb = task == "obb"
         self.data = data
         nkpt, ndim = self.data.get("kpt_shape", (0, 0))
