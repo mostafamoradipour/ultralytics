@@ -660,226 +660,68 @@ class Pose(Detect):
             return y
 
 
-class Pose26(Pose):
-    """YOLO26 Pose head for keypoints models.
-
-    This class extends the Pose head with normalizing flow for keypoint prediction in pose estimation tasks.
+class Pose3d(Pose):
+    """
+    YOLO Pose3d head for predicting both 2D keypoints and 3D bone orientations.
 
     Attributes:
-        kpt_shape (tuple): Number of keypoints and dimensions (2 for x,y or 3 for x,y,visible).
-        nk (int): Total number of keypoint values.
-        cv4 (nn.ModuleList): Convolution layers for keypoint prediction.
-
-    Methods:
-        forward: Perform forward pass through YOLO model and return predictions.
-        kpts_decode: Decode keypoints from predictions.
-
-    Examples:
-        Create a pose detection head
-        >>> pose = Pose26(nc=80, kpt_shape=(17, 3), ch=(256, 512, 1024))
-        >>> x = [torch.randn(1, 256, 80, 80), torch.randn(1, 512, 40, 40), torch.randn(1, 1024, 20, 20)]
-        >>> outputs = pose(x)
+        bone_shape (tuple): (num_bones, num_dims) for bone orientations.
+        nb (int): Total number of bone orientation values.
+        cv5 (nn.ModuleList): Convolution layers for bone orientation prediction.
     """
 
-    def __init__(
-        self,
-        nc: int = 80,
-        kpt_shape: tuple = (17, 3),
-        reg_max: int = 16,
-        end2end: bool = False,
-        ch: list[int] | tuple[int, ...] = (),
-    ):
-        """Initialize YOLO network with default parameters and Convolutional Layers.
-
+    def __init__(self, nc: int = 80, kpt_shape: tuple = (17, 3), bone_shape: tuple = (13, 3), ch: tuple = ()):
+        """
         Args:
             nc (int): Number of classes.
-            kpt_shape (tuple): Number of keypoints, number of dims (2 for x,y or 3 for x,y,visible).
-            reg_max (int): Maximum number of DFL channels.
-            end2end (bool): Whether to use end-to-end NMS-free detection.
-            ch (list[int] | tuple[int, ...]): Channel sizes from backbone feature maps.
+            kpt_shape (tuple): (num_keypoints, num_dims) e.g. (17, 3) for x,y,conf.
+            bone_shape (tuple): (num_bones, num_dims) e.g. (13, 3) for 3D orientations.
+            ch (tuple): Tuple of channel sizes from backbone feature maps.
         """
-        super().__init__(nc, kpt_shape, reg_max, end2end, ch)
-        self.flow_model = RealNVP()
+        super().__init__(nc, kpt_shape, ch)
+        self.bone_shape = bone_shape
+        self.nb = bone_shape[0] * bone_shape[1]  # total bone values
 
-        c4 = max(ch[0] // 4, kpt_shape[0] * (kpt_shape[1] + 2))
-        self.cv4 = nn.ModuleList(nn.Sequential(Conv(x, c4, 3), Conv(c4, c4, 3)) for x in ch)
-
-        self.cv4_kpts = nn.ModuleList(nn.Conv2d(c4, self.nk, 1) for _ in ch)
-        self.nk_sigma = kpt_shape[0] * 2  # sigma_x, sigma_y for each keypoint
-        self.cv4_sigma = nn.ModuleList(nn.Conv2d(c4, self.nk_sigma, 1) for _ in ch)
-
-        if end2end:
-            self.one2one_cv4 = copy.deepcopy(self.cv4)
-            self.one2one_cv4_kpts = copy.deepcopy(self.cv4_kpts)
-            self.one2one_cv4_sigma = copy.deepcopy(self.cv4_sigma)
-
-    @property
-    def one2many(self):
-        """Return the one-to-many head components, here for backward compatibility."""
-        return {
-            "box_head": self.cv2,
-            "cls_head": self.cv3,
-            "pose_head": self.cv4,
-            "kpts_head": self.cv4_kpts,
-            "kpts_sigma_head": self.cv4_sigma,
-        }
-
-    @property
-    def one2one(self):
-        """Return the one-to-one head components."""
-        return {
-            "box_head": self.one2one_cv2,
-            "cls_head": self.one2one_cv3,
-            "pose_head": self.one2one_cv4,
-            "kpts_head": self.one2one_cv4_kpts,
-            "kpts_sigma_head": self.one2one_cv4_sigma,
-        }
-
-    def forward_head(
-        self,
-        x: list[torch.Tensor],
-        box_head: torch.nn.Module,
-        cls_head: torch.nn.Module,
-        pose_head: torch.nn.Module,
-        kpts_head: torch.nn.Module,
-        kpts_sigma_head: torch.nn.Module,
-    ) -> dict[str, torch.Tensor]:
-        """Concatenate and return predicted bounding boxes, class probabilities, and keypoints."""
-        preds = Detect.forward_head(self, x, box_head, cls_head)
-        if pose_head is not None:
-            bs = x[0].shape[0]  # batch size
-            features = [pose_head[i](x[i]) for i in range(self.nl)]
-            preds["kpts"] = torch.cat([kpts_head[i](features[i]).view(bs, self.nk, -1) for i in range(self.nl)], 2)
-            if self.training:
-                preds["kpts_sigma"] = torch.cat(
-                    [kpts_sigma_head[i](features[i]).view(bs, self.nk_sigma, -1) for i in range(self.nl)], 2
-                )
-        return preds
-
-    def fuse(self) -> None:
-        """Remove the unused detection branch and training-only layers for inference."""
-        super().fuse()
-        self.flow_model = None
-        setattr(self, "one2one_cv4_sigma" if self.end2end else "cv4_sigma", None)
-
-    def kpts_decode(self, kpts: torch.Tensor) -> torch.Tensor:
-        """Decode keypoints from predictions."""
-        ndim = self.kpt_shape[1]
-        bs = kpts.shape[0]
-        if self.export:
-            y = kpts.view(bs, *self.kpt_shape, -1)
-            # NCNN fix
-            a = (y[:, :, :2] + self.anchors) * self.strides
-            if ndim == 3:
-                a = torch.cat((a, y[:, :, 2:3].sigmoid()), 2)
-            return a.view(bs, self.nk, -1)
-        else:
-            y = kpts.clone()
-            if ndim == 3:
-                y[:, 2::ndim] = y[:, 2::ndim].sigmoid()
-            y[:, 0::ndim] = (y[:, 0::ndim] + self.anchors[0]) * self.strides
-            y[:, 1::ndim] = (y[:, 1::ndim] + self.anchors[1]) * self.strides
-            return y
-
-
-class Depth(nn.Module):
-    """YOLO Depth head for monocular depth estimation.
-
-    A dense prediction head that takes multi-scale backbone features and produces a single-channel depth map via
-    progressive upsampling and fusion.
-
-    Attributes:
-        export (bool): Export mode flag.
-        nl (int): Number of pyramid levels.
-        proj (nn.ModuleList): 1x1 projections of each pyramid level to c_mid channels.
-        refine (nn.ModuleList): Refinement blocks applied after each top-down fusion step.
-        head (nn.Sequential): Output head that upsamples 2x and predicts a single-channel log-depth map.
-        cal_a (torch.Tensor): Log-affine calibration scale buffer, identity 1.0 by default.
-        cal_b (torch.Tensor): Log-affine calibration offset buffer, identity 0.0 by default.
-
-    Examples:
-        >>> depth = Depth(ch=(256, 512, 1024))
-        >>> x = [torch.randn(1, 256, 80, 80), torch.randn(1, 512, 40, 40), torch.randn(1, 1024, 20, 20)]
-        >>> out = depth(x)  # training: {"depth": (1, 1, 160, 160)} at P2 resolution (input/4)
-    """
-
-    export = False  # export mode
-    format = None  # export format
-
-    def __init__(self, c_mid: int = 256, ch: list[int] | tuple[int, ...] = ()):
-        """Initialize Depth head.
-
-        Args:
-            c_mid (int): Number of intermediate channels for the fusion decoder.
-            ch (list[int] | tuple[int, ...]): Input channel sizes from backbone feature maps (P3, P4, P5).
-        """
-        super().__init__()
-        self.nl = len(ch)  # number of detection layers (pyramid levels)
-
-        # Project each pyramid level to c_mid channels
-        self.proj = nn.ModuleList(Conv(c, c_mid, k=1) for c in ch)
-
-        # Refinement blocks after each of the nl-1 fusion steps (the coarsest level is not refined)
-        self.refine = nn.ModuleList(nn.Sequential(Conv(c_mid, c_mid, k=3), Conv(c_mid, c_mid, k=3)) for _ in ch[:-1])
-
-        self.head = nn.Sequential(
-            Conv(c_mid, c_mid // 2, k=3),
-            nn.ConvTranspose2d(c_mid // 2, c_mid // 2, kernel_size=2, stride=2, bias=True),
-            Conv(c_mid // 2, c_mid // 4, k=3),
-            nn.Conv2d(c_mid // 4, 1, kernel_size=1),
+        c5 = max(ch[0] // 4, self.nb)
+        self.cv5 = nn.ModuleList(
+            nn.Sequential(
+                Conv(x, c5, 3),
+                Conv(c5, c5, 3),
+                nn.Conv2d(c5, self.nb, 1)
+            ) for x in ch
         )
-        # Initialize to ~1.2 m so early exp() outputs stay well-conditioned.
-        self.head[-1].bias.data.fill_(0.182)
 
-        # Scale-only log-affine calibration d' = exp(a·log d + b); identity by default.
-        self.register_buffer("cal_a", torch.ones(1))
-        self.register_buffer("cal_b", torch.zeros(1))
+    def forward(self, x):
+        bs = x[0].shape[0]  # batch size
 
-    def log_depth(self, x: list[torch.Tensor]) -> torch.Tensor:
-        """Fuse multi-scale features and predict clamped log-depth.
+        # Keypoints branch (same as Pose)
+        kpt = torch.cat([self.cv4[i](x[i]).view(bs, self.nk, -1) for i in range(self.nl)], -1)
 
-        Args:
-            x (list[torch.Tensor]): Feature tensors [P3, P4, P5] from the backbone/neck.
+        # Bones branch (new)
+        bone = torch.cat([self.cv5[i](x[i]).view(bs, self.nb, -1) for i in range(self.nl)], -1)
+        pred_bone = self.normalize_bone(bs, bone)
 
-        Returns:
-            (torch.Tensor): Uncalibrated log-depth of shape (B, 1, H/4, W/4), clamped to [-4, 5].
-        """
-        # Project all levels to same channel dim
-        feats = [self.proj[i](x[i]) for i in range(self.nl)]
+        # Detection branch
+        x = Detect.forward(self, x)
 
-        out = feats[-1]
-        for i in range(self.nl - 2, -1, -1):
-            # align_corners=True is baked into the released depth weights. Constant scale (consecutive pyramid
-            # levels) keeps the upsample static for dynamic-shape CoreML export; output size is identical.
-            out = interpolate_bilinear(out, scale_factor=2, align_corners=True)
-            out = out + feats[i]
-            out = self.refine[i](out)
-
-        return self.head(out).clamp(-4.0, 5.0)
-
-    def forward(self, x: list[torch.Tensor]) -> dict[str, torch.Tensor] | torch.Tensor:
-        """Predict depth from multi-scale features.
-
-        Args:
-            x (list[torch.Tensor]): Feature tensors [P3, P4, P5] from the backbone/neck.
-
-        Returns:
-            (dict[str, torch.Tensor] | torch.Tensor): In training, a dict {"depth": (B, 1, H/4, W/4)} with the raw head
-                output the loss supervises. In eval, a (B, 1, H/4, W/4) tensor with calibration applied; the
-                predictor/validator resize it to image/GT size. In export mode, a (B, 1, H, W) tensor upsampled 4x to
-                the input size. Depth values are positive (exp of the clamped head output).
-        """
-        out = self.log_depth(x)  # (B, 1, H/4, W/4)
         if self.training:
-            return {"depth": torch.exp(out)}
+            return x, kpt, bone
 
-        # exp(a * log d + b) equals d.pow(a) * exp(b); avoids Pow, which the Intel NPU computes wrongly
-        depth = torch.exp(self.cal_a * out + self.cal_b)
-        if self.export:  # same align_corners=True resize as the depth loss, calibration and validator
-            depth = F.interpolate(depth, scale_factor=4.0, mode="bilinear", align_corners=True)
-            if self.format == "litert":  # no-op ReLU stops the Intel NPU compiler corrupting the final reshape
-                depth = depth.relu()
-        return depth
+        pred_kpt = self.kpts_decode(bs, kpt)
+
+        if self.export:
+            return (*x, pred_kpt.permute(0, 2, 1), pred_bone.permute(0, 2, 1))
+        else:
+            return (
+                torch.cat([x[0], pred_kpt, pred_bone], 1),
+                (x[1], kpt, pred_bone)
+            )
+
+    def normalize_bone(self, bs: int, bone: torch.Tensor):
+        bone_vectors = bone.view(bs, self.bone_shape[0], self.bone_shape[1], -1)
+        bone_normalized = F.normalize(bone_vectors, p=2, dim=2)
+        bone = bone_normalized.view(bs, self.nb, -1)
+        return bone
 
 
 class Classify(nn.Module):
