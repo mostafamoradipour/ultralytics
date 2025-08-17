@@ -61,7 +61,7 @@ from ultralytics.nn.modules import (
     Index,
     LRPCHead,
     Pose,
-    Pose26,
+    Pose3d,
     RepC3,
     RepConv,
     RepNCSPELAN4,
@@ -101,6 +101,7 @@ from ultralytics.utils.loss import (
     v8DetectionLoss,
     v8OBBLoss,
     v8PoseLoss,
+    v8Pose3dLoss,
     v8SegmentationLoss,
 )
 from ultralytics.utils.ops import make_divisible
@@ -530,7 +531,25 @@ class DetectionModel(BaseModel):
             verbose (bool): Whether to display model information.
         """
         super().__init__()
-        _initialize_yolo_model(self, cfg, ch, nc, verbose)
+        self.yaml = cfg if isinstance(cfg, dict) else yaml_model_load(cfg)  # cfg dict
+        if self.yaml["backbone"][0][2] == "Silence":
+            LOGGER.warning(
+                "YOLOv9 `Silence` module is deprecated in favor of torch.nn.Identity. "
+                "Please delete local *.pt file and re-download the latest model checkpoint."
+            )
+            self.yaml["backbone"][0][2] = "nn.Identity"
+
+        # Define model
+        self.yaml["channels"] = ch  # save channels
+        if nc and nc != self.yaml["nc"]:
+            LOGGER.info(f"Overriding model.yaml nc={self.yaml['nc']} with nc={nc}")
+            self.yaml["nc"] = nc  # override YAML value
+        self.model, self.save = parse_model(deepcopy(self.yaml), ch=ch, verbose=verbose)  # model, savelist
+        self.names = {i: f"{i}" for i in range(self.yaml["nc"])}  # default names dict
+        self.inplace = self.yaml.get("inplace", True)
+        self.end2end = getattr(self.model[-1], "end2end", False)
+        for key, value in self.yaml.items():
+            setattr(self, key, value)
 
         # Build strides
         m = self.model[-1]  # Detect()
@@ -540,10 +559,9 @@ class DetectionModel(BaseModel):
 
             def _forward(x):
                 """Perform a forward pass through the model, handling different Detect subclass types accordingly."""
-                output = self.forward(x)
-                if "one2many" in output:
-                    output = output["one2many"]
-                return output["feats"]
+                if self.end2end:
+                    return self.forward(x)["one2many"]
+                return self.forward(x)[0] if isinstance(m, (Segment, YOLOESegment, Pose, Pose3d, OBB)) else self.forward(x)
 
             self.model.eval()  # Avoid changing batch statistics until training begins
             m.training = True  # Setting it to True to properly return strides
@@ -880,7 +898,7 @@ class Pose3dModel(DetectionModel):
         >>> results = model.predict(image_tensor)
     """
 
-    def __init__(self, cfg="yolo11n-pose.yaml", ch=3, nc=None, data_kpt_shape=(None, None), verbose=True):
+    def __init__(self, cfg="yolo11n-pose3d.yaml", ch=3, nc=None, data_kpt_shape=(None, None), verbose=True):
         """
         Initialize Ultralytics YOLO Pose model.
 
@@ -900,7 +918,7 @@ class Pose3dModel(DetectionModel):
 
     def init_criterion(self):
         """Initialize the loss criterion for the PoseModel."""
-        return v8PoseLoss(self)
+        return v8Pose3dLoss(self)
 
 
 class ClassificationModel(BaseModel):
@@ -2106,11 +2124,10 @@ def parse_model(d, ch, verbose=True):
     # Args
     legacy = True  # backward compatibility for v3/v5/v8/v9 models
     max_channels = float("inf")
-    nc, act, scales, end2end = (d.get(x) for x in ("nc", "activation", "scales", "end2end"))
-    reg_max = d.get("reg_max", 16)
-    depth, width, kpt_shape = (d.get(x, 1.0) for x in ("depth_multiple", "width_multiple", "kpt_shape"))
-    scale = d.get("scale")
+    nc, act, scales = (d.get(x) for x in ("nc", "activation", "scales"))
+    depth, width, kpt_shape, bone_shape = (d.get(x, 1.0) for x in ("depth_multiple", "width_multiple", "kpt_shape", "bone_shape"))
     if scales:
+        scale = d.get("scale")
         if not scale:
             scale = next(iter(scales.keys()))
             LOGGER.warning(f"no model scale passed. Assuming scale='{scale}'.")
@@ -2241,24 +2258,12 @@ def parse_model(d, ch, verbose=True):
         elif m is Concat:
             c2 = sum(ch[x] for x in f)
         elif m in frozenset(
-            {
-                Detect,
-                WorldDetect,
-                YOLOEDetect,
-                Segment,
-                Segment26,
-                YOLOESegment,
-                YOLOESegment26,
-                Pose,
-                Pose26,
-                OBB,
-                OBB26,
-            }
+            {Detect, WorldDetect, YOLOEDetect, Segment, YOLOESegment, Pose, Pose3d, OBB, ImagePoolingAttn, v10Detect}
         ):
             args.extend([reg_max, end2end, [ch[x] for x in f]])
             if m is Segment or m is YOLOESegment or m is Segment26 or m is YOLOESegment26:
                 args[2] = make_divisible(min(args[2], max_channels) * width, 8)
-            if m in {Detect, YOLOEDetect, Segment, Segment26, YOLOESegment, YOLOESegment26, Pose, Pose26, OBB, OBB26}:
+            if m in {Detect, YOLOEDetect, Segment, YOLOESegment, Pose, Pose3d, OBB}:
                 m.legacy = legacy
         elif m is Depth:
             args = [*args[:1], [ch[x] for x in f]]  # c_mid, ch tuple; drops the legacy mode arg old checkpoints store
@@ -2362,7 +2367,9 @@ def guess_model_task(model):
             return "segment"
         if "pose" in m:
             return "pose"
-        if "obb" in m:
+        if m == "pose3d":
+            return 'pose3d'
+        if m == "obb":
             return "obb"
         if "depth" in m:
             return "depth"
@@ -2388,6 +2395,8 @@ def guess_model_task(model):
                 return "classify"
             elif isinstance(m, Pose):
                 return "pose"
+            elif isinstance(m, Pose3d):
+                return "pose3d"
             elif isinstance(m, OBB):
                 return "obb"
             elif isinstance(m, Depth):
@@ -2411,6 +2420,8 @@ def guess_model_task(model):
             return "classify"
         elif "-pose" in model.stem or "pose" in model.parts:
             return "pose"
+        elif "-pose3d" in model.stem or "pose3d" in model.parts:
+            return "pose3d"
         elif "-obb" in model.stem or "obb" in model.parts:
             return "obb"
         elif "-depth" in model.stem or "depth" in model.parts:
@@ -2421,7 +2432,6 @@ def guess_model_task(model):
     # Unable to determine task from model
     LOGGER.warning(
         "Unable to automatically guess model task, assuming 'task=detect'. "
-        "Explicitly define task for your model, i.e. 'task=detect', 'segment', 'semantic', 'depth', 'classify', 'pose' "
-        "or 'obb'."
+        "Explicitly define task for your model, i.e. 'task=detect', 'segment', 'classify','pose', 'pose3d' or 'obb'."
     )
     return "detect"  # assume detect
