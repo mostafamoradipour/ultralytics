@@ -113,6 +113,7 @@ class YOLODataset(BaseDataset):
         """
         self.use_segments = task == "segment"
         self.use_keypoints = (task == "pose") | (task == "pose3d")
+        self.use_bones = (task == "pose3d")
         self.use_obb = task == "obb"
         self.data = data
         nkpt, ndim = self.data.get("kpt_shape", (0, 0))
@@ -140,18 +141,49 @@ class YOLODataset(BaseDataset):
         nm, nf, ne, nc, msgs = 0, 0, 0, 0, []  # number missing, found, empty, corrupt, messages
         desc = f"{self.prefix}Scanning {path.parent / path.stem}..."
         total = len(self.im_files)
+        nkpt, ndim = self.data.get("kpt_shape", (0, 0))
+        nbone, _ = self.data.get("bone_shape", (0, 0))
+        if self.use_keypoints and (nkpt <= 0 or ndim not in {2, 3}):
+            raise ValueError(
+                "'kpt_shape' in data.yaml missing or incorrect. Should be a list with [number of "
+                "keypoints, number of dims (2 for x,y or 3 for x,y,visible)], i.e. 'kpt_shape: [17, 3]'"
+            )
         with ThreadPool(NUM_THREADS) as pool:
-            func, iterable = self.verify_args()
-            results = pool.imap(func=func, iterable=iterable)
+            results = pool.imap(
+                func=verify_image_label,
+                iterable=zip(
+                    self.im_files,
+                    self.label_files,
+                    repeat(self.prefix),
+                    repeat(self.use_keypoints),
+                    repeat(self.use_bones),
+                    repeat(len(self.data["names"])),
+                    repeat(nkpt),
+                    repeat(ndim),
+                    repeat(nbone),
+                    repeat(self.single_cls),
+                ),
+            )
             pbar = TQDM(results, desc=desc, total=total)
-            for result in pbar:
-                label, nm_f, nf_f, ne_f, nc_f, msg = self.result_to_label(result)
+            for im_file, lb, shape, segments, keypoints, bones, nm_f, nf_f, ne_f, nc_f, msg in pbar:
                 nm += nm_f
                 nf += nf_f
                 ne += ne_f
                 nc += nc_f
-                if label is not None:
-                    x["labels"].append(label)
+                if im_file:
+                    x["labels"].append(
+                        {
+                            "im_file": im_file,
+                            "shape": shape,
+                            "cls": lb[:, 0:1],  # n, 1
+                            "bboxes": lb[:, 1:],  # n, 4
+                            "segments": segments,
+                            "keypoints": keypoints,
+                            "bones": bones,
+                            "normalized": True,
+                            "bbox_format": "xywh",
+                        }
+                    )
                 if msg:
                     msgs.append(msg)
                 pbar.desc = f"{desc} {self.scan_summary(nf, nm, ne, nc)}"
@@ -351,6 +383,7 @@ class YOLODataset(BaseDataset):
                 normalize=True,
                 return_mask=self.use_segments,
                 return_keypoint=self.use_keypoints,
+                return_bone=self.use_bones,
                 return_obb=self.use_obb,
                 batch_idx=True,
                 mask_ratio=hyp.mask_ratio,
@@ -417,6 +450,7 @@ class YOLODataset(BaseDataset):
         bboxes = label.pop("bboxes")
         segments = label.pop("segments", [])
         keypoints = label.pop("keypoints", None)
+        bones = label.pop("bones", None)
         bbox_format = label.pop("bbox_format")
         normalized = label.pop("normalized")
 
@@ -443,14 +477,7 @@ class YOLODataset(BaseDataset):
             segments = np.stack(resample_segments(segments, n=segment_resamples), axis=0)
         else:
             segments = np.zeros((0, segment_resamples, 2), dtype=np.float32)
-        instances = Instances(bboxes, segments, keypoints, bbox_format=bbox_format, normalized=normalized)
-        if "tile" in label:
-            instances.denormalize(w, h)
-            keep = instances.crop(label["tile"], preserve_obb=self.use_obb)
-            label["cls"], instances = label["cls"][keep], instances[keep]
-            h, w = label["ori_shape"]
-            instances.normalize(w, h)
-        label["instances"] = instances
+        label["instances"] = Instances(bboxes, segments, keypoints, bones, bbox_format=bbox_format, normalized=normalized)
         return label
 
     @staticmethod
@@ -473,7 +500,7 @@ class YOLODataset(BaseDataset):
                 value = torch.stack(value, 0)
             elif k == "visuals":
                 value = torch.nn.utils.rnn.pad_sequence(value, batch_first=True)
-            if k in {"masks", "keypoints", "bboxes", "cls", "segments", "obb"}:
+            if k in {"masks", "keypoints", "bones", "bboxes", "cls", "segments", "obb"}:
                 value = torch.cat(value, 0)
             new_batch[k] = value
         if "batch_idx" in new_batch:
