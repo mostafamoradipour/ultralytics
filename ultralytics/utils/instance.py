@@ -229,8 +229,9 @@ class Instances:
     def __init__(
         self,
         bboxes: np.ndarray,
-        segments: np.ndarray | None = None,
-        keypoints: np.ndarray | None = None,
+        segments: np.ndarray = None,
+        keypoints: np.ndarray = None,
+        bones: np.ndarray = None,
         bbox_format: str = "xywh",
         normalized: bool = True,
     ) -> None:
@@ -245,6 +246,7 @@ class Instances:
         """
         self._bboxes = Bboxes(bboxes=bboxes, format=bbox_format)
         self.keypoints = keypoints
+        self.bones = bones
         self.normalized = normalized
         self.segments = segments if segments is not None else np.zeros((0, 0, 2), dtype=np.float32)
 
@@ -339,12 +341,14 @@ class Instances:
         index = [index] if isinstance(index, (int, np.integer)) else index
         segments = self.segments[index] if len(self.segments) else self.segments
         keypoints = self.keypoints[index] if self.keypoints is not None else None
+        bones = self.bones[index] if self.bones is not None else None
         bboxes = self.bboxes[index]
         bbox_format = self._bboxes.format
         return Instances(
             bboxes=bboxes,
             segments=segments,
             keypoints=keypoints,
+            bones=bones,
             bbox_format=bbox_format,
             normalized=self.normalized,
         )
@@ -520,6 +524,7 @@ class Instances:
             return instances_list[0]
 
         use_keypoint = instances_list[0].keypoints is not None
+        use_bone = instances_list[0].bones is not None
         bbox_format = instances_list[0]._bboxes.format
         normalized = instances_list[0].normalized
 
@@ -539,7 +544,8 @@ class Instances:
         else:
             cat_segments = np.concatenate([b.segments for b in instances_list], axis=axis)
         cat_keypoints = np.concatenate([b.keypoints for b in instances_list], axis=axis) if use_keypoint else None
-        return cls(cat_boxes, cat_segments, cat_keypoints, bbox_format, normalized)
+        cat_bones = np.concatenate([b.bones for b in instances_list], axis=axis) if use_bone else None
+        return cls(cat_boxes, cat_segments, cat_keypoints, cat_bones, bbox_format, normalized)
 
     @property
     def bboxes(self) -> np.ndarray:
