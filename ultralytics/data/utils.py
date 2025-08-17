@@ -332,125 +332,11 @@ def verify_image(args: tuple) -> tuple:
     return (im_file, cls), nf, nc, msg
 
 
-def verify_image_depth(args: tuple) -> tuple:
-    """Verify that an image and its paired depth map exist and are readable.
-
-    Args:
-        args (tuple): Tuple of (im_file, depth_file, prefix, scale).
-
-    Returns:
-        (tuple): Tuple of (im_file, shape, nf, nm, nc, msg), where im_file and shape (H, W) are None for rejected
-            samples, nf, nm, and nc are found, missing, and corrupt counts, and msg is a log message.
-    """
-    im_file, depth_file, prefix, scale = args
-    # Number (found, missing, corrupt), message
-    nf, nm, nc, msg = 0, 0, 0, ""
-    try:
-        shape = check_image(im_file)
-        if not os.path.isfile(depth_file):
-            nm = 1
-            msg = f"{prefix}{im_file}: ignoring image with missing depth map {depth_file}"
-            return None, None, nf, nm, nc, msg
-        if Path(depth_file).suffix.lower() == ".npy":
-            depth = np.load(depth_file, mmap_mode="r", allow_pickle=False)
-            assert depth.ndim == 2 and depth.dtype.kind == "f", "depth NPY must be 2D and floating-point"
-            depth_shape = depth.shape
-        else:
-            assert (
-                isinstance(scale, (int, float)) and not isinstance(scale, bool) and np.isfinite(scale) and scale > 0
-            ), "depth_scale must be a positive finite number"
-            with Image.open(depth_file) as depth:
-                assert depth.format == "PNG" and depth.mode in {"I", "I;16"}, (
-                    f"depth map {depth_file} must be an integer grayscale PNG"
-                )
-                depth_shape = (depth.height, depth.width)
-                depth.verify()
-        assert abs(np.log((depth_shape[1] / depth_shape[0]) / (shape[1] / shape[0]))) <= 0.02, (
-            f"depth map shape {depth_shape} does not match image shape {shape}"
-        )
-        nf = 1
-        return im_file, shape, nf, nm, nc, msg
-    except Exception as e:
-        nc = 1
-        msg = f"{prefix}{im_file}: ignoring corrupt image/depth: {e}"
-    return None, None, nf, nm, nc, msg
-
-
-def read_mask(mask_file: str, mode: str) -> np.ndarray:
-    """Read a semantic mask file as an array of class ids.
-
-    Args:
-        mask_file (str): Path to the mask image.
-        mode (str): PIL image mode of the mask, which selects how class ids are decoded.
-
-    Returns:
-        (np.ndarray): (H, W) array of mask class ids.
-
-    Raises:
-        FileNotFoundError: If the mask file is missing or unreadable.
-    """
-    if mode == "P":  # colored (VOC-style) palettes hold class ids as indices, gray palettes as gray levels
-        with Image.open(mask_file) as im:  # unless a short gray palette, e.g. Image.fromarray(m, "P"), merges ids
-            p, gray = np.array(im.getpalette()).reshape(-1, 3), im.convert("L")
-            return np.array(gray if (p == p[:, :1]).all() and len(gray.getcolors()) == len(im.getcolors()) else im)
-    mask = cv2.imread(mask_file, cv2.IMREAD_ANYDEPTH)  # keeps 16-bit ids
-    if mask is None:
-        raise FileNotFoundError(f"Semantic mask not found or unreadable: {mask_file}")
-    return mask // 255 if mode == "1" else mask  # cv2 expands 1-bit PNG foreground to 255
-
-
-def verify_image_mask(args: tuple) -> tuple:
-    """Verify that an image and its semantic mask exist, are readable, match in shape, and hold valid class ids.
-
-    Args:
-        args (tuple): Tuple of (im_file, mask_file, prefix, invalid), where invalid is a 256-entry uint8 lookup table
-            that is nonzero for raw mask ids that map to neither a dataset class nor the 255 ignore label.
-
-    Returns:
-        (tuple): Tuple of (im_file, mask_file, shape, mode, nm, nf, nc, msg), where the first four are None for rejected
-            samples, mode is the mask's PIL image mode, nm, nf, and nc are missing, found, and corrupt counts, and msg
-            is a log message.
-    """
-    im_file, mask_file, prefix, invalid = args
-    # Number (found, missing, corrupt), message
-    nf, nm, nc, msg = 0, 0, 0, ""
-    try:
-        shape = check_image(im_file)
-        if os.path.isfile(mask_file):
-            with Image.open(mask_file) as im:
-                mode = im.mode  # recorded so load_mask reads each mask once
-            mask = read_mask(mask_file, mode)
-            assert mask.shape[:2] == shape, f"mask size {mask.shape[:2]} does not match image size {shape}"
-            assert not invalid[mask].any(), (  # ids above 255 raise IndexError
-                f"mask ids {np.unique(mask[invalid[mask] > 0]).tolist()} are not dataset class ids or 255 ignore"
-            )
-            nf = 1
-        else:
-            nm = 1
-            msg = f"{prefix}{im_file}: ignoring image with missing mask {mask_file}"
-            return None, None, None, None, nm, nf, nc, msg
-        return im_file, mask_file, shape, mode, nm, nf, nc, msg
-    except Exception as e:
-        nc = 1
-        msg = f"{prefix}{im_file}: ignoring corrupt image/mask: {e}"
-    return None, None, None, None, nm, nf, nc, msg
-
-
-def verify_image_label(args: tuple) -> tuple | list:
-    """Verify one image-label pair.
-
-    Args:
-        args (tuple): Tuple of (im_file, lb_file, prefix, keypoint, num_cls, nkpt, ndim, single_cls).
-
-    Returns:
-        (tuple | list): Tuple of (im_file, lb, shape, segments, keypoints, nm, nf, ne, nc, msg), where lb is an (N, 5)
-            array of [cls, x, y, w, h] labels, shape is (H, W), segments is a list of (K, 2) arrays, keypoints is an (N,
-            nkpt, 3) array or None, nm, nf, ne, and nc are missing, found, empty, and corrupt counts, and msg is a log
-            message. For corrupt samples, a list with the first five items set to None is returned.
-    """
-    im_file, lb_file, prefix, keypoint, num_cls, nkpt, ndim, single_cls = args
+def verify_image_label(args: tuple) -> list:
+    """Verify one image-label pair."""
+    im_file, lb_file, prefix, keypoint, bone, num_cls, nkpt, ndim, nbone, single_cls = args
     # Number (missing, found, empty, corrupt), message, segments, keypoints
-    nm, nf, ne, nc, msg, segments, keypoints = 0, 0, 0, 0, "", [], None
+    nm, nf, ne, nc, msg, segments, keypoints, bones = 0, 0, 0, 0, "", [], None, None
     try:
         # Verify images
         shape = check_image(im_file)
@@ -469,7 +355,11 @@ def verify_image_label(args: tuple) -> tuple | list:
                     lb = np.concatenate((classes.reshape(-1, 1), segments2boxes(segments)), 1)  # (cls, xywh)
                 lb = np.array(lb, dtype=np.float32)
             if nl := len(lb):
-                if keypoint:
+                if bone:
+                    num_columns = 5 + nkpt * ndim + nbone * 3
+                    assert lb.shape[1] == num_columns, f"labels require {num_columns} columns each"
+                    points = lb[:, 5:5+nkpt*ndim].reshape(-1, ndim)[:, :2]
+                elif keypoint:
                     assert lb.shape[1] == (5 + nkpt * ndim), f"labels require {(5 + nkpt * ndim)} columns each"
                     points = lb[:, 5:].reshape(-1, ndim)[:, :2]
                 else:
@@ -477,9 +367,7 @@ def verify_image_label(args: tuple) -> tuple | list:
                     points = lb[:, 1:]
                 # Coordinate points check with 1% tolerance
                 assert points.max() <= 1.01, f"non-normalized or out of bounds coordinates {points[points > 1.01]}"
-                lb_min = lb.min()
-                assert lb_min >= 0 or (lb_min >= -0.01 and lb[:, 3:5].min() >= 0), f"negative label values {lb[lb < 0]}"
-                assert (lb[:, 0] % 1 == 0).all(), f"non-integer class labels {lb[:, 0][lb[:, 0] % 1 != 0]}"
+                assert lb[:, :5+nkpt*ndim].min() >= -0.01, f"negative class labels {lb[lb < -0.01]}"
 
                 # All labels
                 max_cls = 0 if single_cls else lb[:, 0].max()  # max class index
@@ -502,17 +390,24 @@ def verify_image_label(args: tuple) -> tuple | list:
         else:
             nm = 1  # label missing
             lb = np.zeros((0, (5 + nkpt * ndim) if keypoint else 5), dtype=np.float32)
-        if keypoint:
+
+        if bone:
+            keypoints = lb[:, 5:5+nkpt*ndim].reshape(-1, nkpt, ndim)
+            if ndim == 2:
+                kpt_mask = np.where((keypoints[..., 0] < 0) | (keypoints[..., 1] < 0), 0.0, 1.0).astype(np.float32)
+                keypoints = np.concatenate([keypoints, kpt_mask[..., None]], axis=-1)  # (nl, nkpt, 3)            
+            bones = lb[:, 5+nkpt*ndim:].reshape(-1, nbone, 3)
+        elif keypoint:
             keypoints = lb[:, 5:].reshape(-1, nkpt, ndim)
             if ndim == 2:
                 kpt_mask = np.where((keypoints[..., 0] < 0) | (keypoints[..., 1] < 0), 0.0, 1.0).astype(np.float32)
                 keypoints = np.concatenate([keypoints, kpt_mask[..., None]], axis=-1)  # (nl, nkpt, 3)
         lb = lb[:, :5]
-        return im_file, lb, shape, segments, keypoints, nm, nf, ne, nc, msg
+        return im_file, lb, shape, segments, keypoints, bones, nm, nf, ne, nc, msg
     except Exception as e:
         nc = 1
         msg = f"{prefix}{im_file}: ignoring corrupt image/label: {e}"
-        return [None, None, None, None, None, nm, nf, ne, nc, msg]
+        return [None, None, None, None, None, None, nm, nf, ne, nc, msg]
 
 
 def visualize_image_annotations(image_path: str, txt_path: str, label_map: dict[int, str]):
