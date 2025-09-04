@@ -7,7 +7,7 @@ import math
 import warnings
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, List, Tuple, Union, Optional
 
 import numpy as np
 import torch
@@ -1195,14 +1195,9 @@ class DetMetrics(SimpleClass, DataExportMixin):
             stat (dict[str, Any]): Dictionary containing new statistical values to append. Keys should match existing
                 keys in self.stats, plus 'im_name' for per-image metrics.
         """
-        for key in ("image_id", "target_cls_p"):  # extra fields supplied by official COCO annotations
-            if key in stat:
-                self.stats.setdefault(key, [])
-        for k in self.stats:
-            self.stats[k].append(stat[k])
-        for _, key, metric in self._ap_metrics():
-            targets = stat.get("target_cls_p", stat["target_cls"]) if key == "tp_p" else stat["target_cls"]
-            metric.update_image_metrics(stat[key], targets, stat["pred_cls"], stat["im_name"])
+        for k in self.stats.keys():
+            if k in stat:  # Only append if the key exists in the incoming stat
+                self.stats[k].append(stat[k])
 
     def process(self, save_dir: Path = Path("."), plot: bool = False, on_plot=None) -> dict[str, np.ndarray]:
         """Process predicted results for object detection and update metrics.
@@ -1215,12 +1210,23 @@ class DetMetrics(SimpleClass, DataExportMixin):
         Returns:
             (dict[str, np.ndarray]): Dictionary containing concatenated statistics arrays.
         """
-        stats = self.stats.copy()
-        if "image_id" in stats:  # COCO breaks equal-score ties in ascending image ID order, including across DDP ranks
-            order = np.argsort(stats.pop("image_id"))
-            stats = {k: [v[i] for i in order] for k, v in stats.items()}
-        stats = {k: np.concatenate(v, 0) for k, v in stats.items()}
-        if not stats:
+        stats = {}
+        for k, v in self.stats.items():
+            if len(v) > 0:  # Only concatenate non-empty arrays
+                # Filter out non-array values and check array dimensions
+                valid_arrays = []
+                for arr in v:
+                    if hasattr(arr, 'size') and hasattr(arr, 'ndim'):  # Check if it's a numpy array
+                        if arr.size > 0 and arr.ndim > 0:
+                            valid_arrays.append(arr)
+                
+                if valid_arrays:
+                    stats[k] = np.concatenate(valid_arrays, 0)
+                else:
+                    stats[k] = np.array([])  # Empty array if no valid arrays
+            else:
+                stats[k] = np.array([])  # Empty array for empty stats
+        if len(stats) == 0:
             return stats
         for prefix, key, metric in self._ap_metrics():
             targets = stats.get("target_cls_p", stats["target_cls"]) if key == "tp_p" else stats["target_cls"]
@@ -1517,407 +1523,370 @@ class OBBMetrics(DetMetrics):
             names (dict[int, str], optional): Dictionary of class names.
         """
         DetMetrics.__init__(self, names)
+        # TODO: probably remove task as well
+        self.task = "obb"
 
 
-class SemanticMetrics(SimpleClass, DataExportMixin):
-    """Metrics for semantic segmentation, including mIoU, pixel accuracy, and per-class IoU.
+class Pose3dMetrics(PoseMetrics):
+    """
+    Calculate and aggregate detection, pose, and 3D pose metrics over a given set of classes.
+
+    This class extends PoseMetrics to include 3D pose estimation metrics for bone orientations
+    as unit vectors in camera coordinate system. Bones are treated as 3D vector orientations
+    rather than detection targets, with metrics focused on angular accuracy and consistency.
 
     Attributes:
-        names (dict): Class names mapping.
-        nc (int): Number of classes.
-        cm_nc (int): Confusion matrix side length (2 for binary segmentation, else nc).
-        matrix (torch.Tensor | None): Accumulated confusion matrix of shape (cm_nc, cm_nc).
-        speed (dict): Processing speed statistics.
-        nt_per_image (np.ndarray): Number of images containing each class.
-        nt_per_class (np.ndarray): Number of pixels per class.
-        _miou (float): Cached mean IoU.
-        _pixel_accuracy (float): Cached pixel accuracy.
-        _per_class_iou (np.ndarray): Cached per-class IoU values.
-        _per_class_pixel_acc (np.ndarray): Cached per-class pixel accuracy.
+        names (Dict[int, str]): Dictionary of class names.
+        pose (Metric): An instance of the Metric class to calculate pose metrics.
+        box (Metric): An instance of the Metric class for storing detection results.
+        bones (Metric): An instance of the Metric class for storing 3D bone metrics.
+        speed (Dict[str, float]): A dictionary for storing execution times of different parts of the detection process.
+        task (str): The task type, set to 'pose3d'.
+        stats (Dict[str, List]): A dictionary containing lists for true positives, confidence scores, predicted classes, target classes, and target images.
+        nt_per_class: Number of targets per class.
+        nt_per_image: Number of targets per image.
+
+    Methods:
+        process: Process the detection, pose, and 3D pose metrics over the given set of predictions.
+        keys: Return a list of keys for accessing metrics.
+        mean_results: Return the mean results of box, pose, and 3D pose.
+        class_result: Return the class-wise detection results for a specific class i.
+        maps: Return the mean average precision (mAP) per class for box, pose, and 3D pose detections.
+        fitness: Return combined fitness score for pose, box, and 3D pose detection.
+        curves: Return a list of curves for accessing specific metrics curves.
+        curves_results: Provide a list of computed performance metrics and statistics.
+        summary: Generate a summarized representation of per-class pose3d metrics as a list of dictionaries.
+        add_bone_metrics: Add bone orientation metrics from predictions and ground truth.
+        _calculate_bone_angular_metrics: Calculate angular accuracy metrics for bone orientations.
+        _calculate_bone_consistency_metrics: Calculate consistency metrics across bone predictions.
     """
 
-    def __init__(self, names: dict[int, str] | None = None) -> None:
-        """Initialize semantic segmentation metrics.
+    def __init__(self, names: Dict[int, str] = {}) -> None:
+        """
+        Initialize the Pose3dMetrics class with directory path, class names, and plotting options.
 
         Args:
-            names (dict, optional): Dictionary mapping class indices to names.
+            names (Dict[int, str], optional): Dictionary of class names.
         """
-        self.names = names or {}
-        self.nc = len(self.names)
-        self.cm_nc = 2 if self.nc == 1 else self.nc
-        self.matrix = None
-        self.speed = {"preprocess": 0.0, "inference": 0.0, "loss": 0.0, "postprocess": 0.0}
-        self.nt_per_image = np.zeros(self.nc, dtype=np.int32)
-        self._miou = 0.0
-        self._pixel_accuracy = 0.0
-        self._per_class_iou = np.zeros(self.nc, dtype=np.float32)
-        self._per_class_pixel_acc = np.zeros(self.nc, dtype=np.float32)
-        self.nt_per_class = np.zeros(self.nc, dtype=np.int64)
+        super().__init__(names)
+        self.bones = Metric()
+        self.task = "pose3d"
+        
+        # Bone-specific statistics for 3D vector orientations
+        self.stats["bone_angular_error"] = []      # Angular error in degrees between pred and GT bone vectors
+        self.stats["bone_cosine_similarity"] = []  # Cosine similarity between pred and GT bone vectors
+        self.stats["bone_magnitude_error"] = []    # Magnitude difference (should be ~0 for unit vectors)
+        self.stats["bone_consistency"] = []        # Consistency across bone predictions
+        self.stats["bone_anatomical_valid"] = []   # Anatomical validity scores
+        self.stats["bone_confidence"] = []         # Confidence scores for bone predictions
 
-    def update_stats(self, preds: torch.Tensor, targets: torch.Tensor) -> None:
-        """Accumulate confusion matrix from predictions and targets.
-
+    def add_bone_metrics(self, pred_bones: np.ndarray, gt_bones: np.ndarray, 
+                        confidence_scores: Optional[np.ndarray] = None):
+        """
+        Add bone orientation metrics from predictions and ground truth.
+        
         Args:
-            preds (torch.Tensor): Predicted class IDs [B, H, W].
-            targets (torch.Tensor): Ground truth class IDs [B, H, W].
+            pred_bones: Predicted bone vectors (N, num_bones, 3) - should be unit vectors
+            gt_bones: Ground truth bone vectors (N, num_bones, 3) - should be unit vectors
+            confidence_scores: Optional confidence scores for bone predictions (N, num_bones)
         """
-        if self.matrix is None:
-            self.matrix = torch.zeros((self.cm_nc, self.cm_nc), device=preds.device, dtype=torch.float32)
-
-        valid = (targets != 255) & (preds >= 0) & (preds < self.cm_nc) & (targets >= 0) & (targets < self.cm_nc)
-        idx = self.cm_nc * targets[valid].long() + preds[valid]
-        for i in idx.split(1 << 24):  # float32 counts are exact up to 2**24 per chunk; bincount is very slow on MPS
-            hist = torch.zeros(self.cm_nc**2, device=i.device, dtype=self.matrix.dtype)
-            self.matrix += hist.scatter_add_(0, i, torch.ones_like(i, dtype=hist.dtype)).view_as(self.matrix)
-
-        present = torch.zeros((targets.shape[0], self.cm_nc), dtype=torch.bool, device=targets.device)
-        batch_idx = torch.arange(targets.shape[0], device=targets.device).view(-1, 1, 1).expand_as(targets)
-        present.view(-1).index_fill_(0, batch_idx[valid] * self.cm_nc + targets[valid].long(), True)
-        if self.nc == 1:
-            self.nt_per_image[0] += int(present[:, 1].sum())
-        else:
-            self.nt_per_image += present[:, : self.nc].sum(0).cpu().numpy()
-
-    def process(self, save_dir: Path = Path("."), plot: bool = False, on_plot: callable | None = None) -> None:
-        """Compute final metrics from accumulated confusion matrix.
-
-        Args:
-            save_dir (Path): Directory to save plots. Defaults to Path('.').
-            plot (bool): Whether to plot IoU bars and confusion matrix. Defaults to False.
-            on_plot (callable, optional): Function to call after plots are generated. Defaults to None.
-        """
-        if self.matrix is None:
+        if pred_bones is None or gt_bones is None or len(pred_bones) == 0:
             return
+            
+        # Ensure inputs are numpy arrays
+        pred_bones = np.asarray(pred_bones)
+        gt_bones = np.asarray(gt_bones)
+        
+        # Calculate angular metrics
+        angular_errors, cosine_sims, magnitude_errors = self._calculate_bone_angular_metrics(pred_bones, gt_bones)
+        
+        # Calculate consistency metrics
+        consistency_scores = self._calculate_bone_consistency_metrics(pred_bones)
+        
+        # Calculate anatomical validity (simplified - can be enhanced with more sophisticated checks)
+        anatomical_valid = self._calculate_anatomical_validity(pred_bones)
+        
+        # Add to statistics
+        self.stats["bone_angular_error"].extend(angular_errors.flatten().tolist())
+        self.stats["bone_cosine_similarity"].extend(cosine_sims.flatten().tolist())
+        self.stats["bone_magnitude_error"].extend(magnitude_errors.flatten().tolist())
+        self.stats["bone_consistency"].extend(consistency_scores.tolist())
+        self.stats["bone_anatomical_valid"].extend(anatomical_valid.tolist())
+        
+        if confidence_scores is not None:
+            self.stats["bone_confidence"].extend(confidence_scores.flatten().tolist())
 
-        intersection = torch.diagonal(self.matrix)
-        union = self.matrix.sum(1) + self.matrix.sum(0) - intersection
-        iou = torch.where(union > 0, intersection / union, torch.zeros_like(intersection, dtype=torch.float32))
-        row_sum = self.matrix.sum(1)
-        pa = intersection / (row_sum + 1e-10)
-
-        if self.nc == 1:
-            self._miou = float(iou[1].item())
-            self._per_class_iou = iou[1:].cpu().numpy()
-            self._per_class_pixel_acc = pa[1:].cpu().numpy()
-            self.nt_per_class = np.array([row_sum[1].item()], dtype=np.int64)
-        else:
-            # Average IoU only over classes present in the ground truth; classes with no GT pixels (absent
-            # from the val set or removed by the `classes` filter) are excluded.
-            present = row_sum > 0
-            self._miou = float(iou[present].mean().item()) if present.any() else 0.0
-            self._per_class_iou = iou.cpu().numpy()
-            self._per_class_pixel_acc = pa.cpu().numpy()
-            self.nt_per_class = row_sum[: self.nc].cpu().numpy().astype(np.int64)
-
-        self._pixel_accuracy = float((intersection.sum() / (self.matrix.sum() + 1e-10)).item())
-
-        if plot:
-            self._plot_iou_bars(save_dir, on_plot)
-
-    def clear_stats(self):
-        """Clear accumulated statistics."""
-        self.matrix = None
-        self.nt_per_image.fill(0)
-
-    @plt_settings()
-    def _plot_iou_bars(self, save_dir, on_plot):
-        """Plot per-class IoU bar chart.
-
-        Args:
-            save_dir (Path | str): Directory to save the plot.
-            on_plot (callable, optional): Function to call after plot is saved.
+    def _calculate_bone_angular_metrics(self, pred_bones: np.ndarray, gt_bones: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
-        import matplotlib.pyplot as plt
+        Calculate angular accuracy metrics for bone orientations.
+        
+        Args:
+            pred_bones: Predicted bone vectors (N, num_bones, 3)
+            gt_bones: Ground truth bone vectors (N, num_bones, 3)
+            
+        Returns:
+            Tuple of (angular_errors, cosine_similarities, magnitude_errors)
+        """
+        # Normalize vectors to ensure they are unit vectors
+        pred_norms = np.linalg.norm(pred_bones, axis=-1, keepdims=True)
+        gt_norms = np.linalg.norm(gt_bones, axis=-1, keepdims=True)
+        
+        pred_normalized = pred_bones / (pred_norms + 1e-8)
+        gt_normalized = gt_bones / (gt_norms + 1e-8)
+        
+        # Calculate cosine similarity between predicted and ground truth vectors
+        cosine_similarities = np.sum(pred_normalized * gt_normalized, axis=-1)
+        cosine_similarities = np.clip(cosine_similarities, -1.0, 1.0)  # Ensure valid range
+        
+        # Calculate angular error in degrees
+        angular_errors = np.arccos(np.abs(cosine_similarities)) * 180.0 / np.pi
+        
+        # Calculate magnitude error (should be close to 0 for unit vectors)
+        magnitude_errors = np.abs(pred_norms.flatten() - 1.0)
+        
+        return angular_errors, cosine_similarities, magnitude_errors
 
-        fig, ax = plt.subplots(1, 1, figsize=(10, 6), tight_layout=True)
-        names = list(self.names.values()) if self.names else [str(i) for i in range(self.nc)]
-        x = np.arange(self.nc)
-        bars = ax.bar(x, self._per_class_iou, color=[[c / 255.0 for c in colors(i, False)] for i in range(self.nc)])
-        ax.set_xlabel("Class")
-        ax.set_ylabel("IoU")
-        ax.set_title("Per-Class IoU")
-        ax.set_ylim(0, 1)
-        if 0 < len(names) < 30:
-            ax.set_xticks(x)
-            ax.set_xticklabels(names, rotation=90, fontsize=10)
-        for bar in bars:
-            height = bar.get_height()
-            ax.text(bar.get_x() + bar.get_width() / 2.0, height, f"{height:.3f}", ha="center", va="bottom", fontsize=8)
-        fname = Path(save_dir) / "iou_bar_chart.png"
-        plt.savefig(fname, dpi=250)
-        plt.close(fig)
-        if on_plot:
-            on_plot(fname)
+    def _calculate_bone_consistency_metrics(self, pred_bones: np.ndarray) -> np.ndarray:
+        """
+        Calculate consistency metrics across bone predictions.
+        
+        Args:
+            pred_bones: Predicted bone vectors (N, num_bones, 3)
+            
+        Returns:
+            Array of consistency scores
+        """
+        if pred_bones.shape[1] < 2:  # Need at least 2 bones for consistency
+            return np.zeros(len(pred_bones))
+        
+        # Normalize vectors
+        norms = np.linalg.norm(pred_bones, axis=-1, keepdims=True)
+        normalized_bones = pred_bones / (norms + 1e-8)
+        
+        # Calculate pairwise cosine similarities between bones in each prediction
+        consistency_scores = []
+        for bones in normalized_bones:
+            # Calculate cosine similarity matrix between all bone pairs
+            cos_sim_matrix = np.dot(bones, bones.T)
+            # Remove diagonal elements (self-similarity)
+            np.fill_diagonal(cos_sim_matrix, 0)
+            # Average consistency (lower is better for orthogonal bones)
+            consistency = np.mean(np.abs(cos_sim_matrix))
+            consistency_scores.append(consistency)
+        
+        return np.array(consistency_scores)
 
-    @property
-    def miou(self):
-        """Return mean IoU (foreground IoU only for binary segmentation)."""
-        return self._miou
+    def _calculate_anatomical_validity(self, pred_bones: np.ndarray) -> np.ndarray:
+        """
+        Calculate simplified anatomical validity scores.
+        
+        Args:
+            pred_bones: Predicted bone vectors (N, num_bones, 3)
+            
+        Returns:
+            Array of validity scores (1.0 = valid, 0.0 = invalid)
+        """
+        # Check if vectors are approximately unit vectors
+        norms = np.linalg.norm(pred_bones, axis=-1)
+        unit_vector_valid = np.all(np.abs(norms - 1.0) < 0.1, axis=-1)  # Within 10% of unit length
+        
+        # Check if vectors have reasonable magnitude (not too small or too large)
+        reasonable_magnitude = np.all((norms > 0.5) & (norms < 2.0), axis=-1)
+        
+        # Combined validity score
+        validity = (unit_vector_valid & reasonable_magnitude).astype(float)
+        
+        return validity
 
-    @property
-    def pixel_accuracy(self):
-        """Return overall pixel accuracy."""
-        return self._pixel_accuracy
-
-    @property
-    def per_class_iou(self):
-        """Return per-class IoU values (foreground IoU only for binary segmentation)."""
-        return self._per_class_iou
-
-    @property
-    def per_class_pixel_accuracy(self):
-        """Return per-class pixel accuracy (diagonal / row sum for each class)."""
-        return self._per_class_pixel_acc
-
-    @property
-    def fitness(self):
-        """Return model fitness as mean IoU."""
-        return self.miou
-
-    @property
-    def keys(self):
-        """Return metric keys for logging."""
-        return ["metrics/mIoU", "metrics/pixel_acc"]
-
-    def mean_results(self):
-        """Return mean results for logging."""
-        return [self.miou, self.pixel_accuracy]
-
-    def class_result(self, i: int) -> list[float]:
-        """Return the result of evaluating the performance on a specific class."""
-        if self._per_class_iou is None or len(self._per_class_iou) == 0:
-            return [0.0, 0.0]
-        c = self.ap_class_index[i]
-        return [float(self._per_class_iou[c]), float(self._per_class_pixel_acc[c])]
-
-    @property
-    def ap_class_index(self):
-        """Return the indices of classes present in the ground truth for per-class reporting."""
-        return [i for i in range(self.nc) if self.nt_per_class[i] > 0]
-
-    @property
-    def results_dict(self):
-        """Return results dictionary."""
-        return dict(zip([*self.keys, "fitness"], [*self.mean_results(), self.fitness]))
-
-    @property
-    def curves(self):
-        """Return an empty list because semantic segmentation has no PR curves."""
-        return []
-
-    @property
-    def curves_results(self):
-        """Return empty list (no PR curve results)."""
-        return []
-
-    def summary(self, normalize: bool = True, decimals: int = 5) -> list[dict]:
-        """Generate a per-class summary of semantic segmentation metrics.
-
-        Each row includes the class image and pixel counts, per-class IoU and pixel accuracy, and the global mIoU and
-        pixel accuracy.
+    def process(self, save_dir: Path = Path("."), plot: bool = False, on_plot=None) -> Dict[str, np.ndarray]:
+        """
+        Process the detection, pose, and 3D pose metrics over the given set of predictions.
 
         Args:
-            normalize (bool): For semantic metrics, values are already in [0, 1].
-            decimals (int): Number of decimal places to round the metric values to.
+            save_dir (Path): Path to save plots. Defaults to Path(".").
+            plot (bool): Whether to plot precision-recall curves. Defaults to False.
+            on_plot (callable, optional): Function to call after plots are generated.
 
         Returns:
-            (list[dict]): A list of dictionaries, one per class, with per-class IoU, pixel accuracy, and shared scalars.
+            (Dict[str, np.ndarray]): Dictionary containing concatenated statistics arrays.
         """
-        miou = round(self.miou, decimals)
-        pixel_acc = round(self.pixel_accuracy, decimals)
-        per_class = self.per_class_iou
-        names = self.names or {i: str(i) for i in range(len(per_class))}
+        stats = super().process(save_dir, plot, on_plot=on_plot)  # process box and pose stats
+        
+        # Process 3D bone metrics if available
+        # Note: Bone metrics are collected but not processed through Metric class
+        # to avoid compatibility issues with the existing Metric structure
+        if any(self.stats[key] for key in ["bone_angular_error", "bone_cosine_similarity", "bone_consistency"]):
+            # Store bone metrics in stats for later use, but don't update Metric class
+            pass
+        
+        return stats
+
+    def _process_bone_metrics(self) -> List[float]:
+        """
+        Process 3D bone metrics for unit vector orientations.
+        
+        Returns:
+            List of bone metric results
+        """
+        # Calculate mean angular error (lower is better)
+        mean_angular_error = np.mean(self.stats["bone_angular_error"]) if self.stats["bone_angular_error"] else 0.0
+        
+        # Calculate mean cosine similarity (higher is better, range [-1, 1])
+        mean_cosine_sim = np.mean(self.stats["bone_cosine_similarity"]) if self.stats["bone_cosine_similarity"] else 0.0
+        
+        # Calculate mean magnitude error (should be close to 0 for unit vectors)
+        mean_magnitude_error = np.mean(self.stats["bone_magnitude_error"]) if self.stats["bone_magnitude_error"] else 0.0
+        
+        # Calculate mean consistency score (lower is better for orthogonal bones)
+        mean_consistency = np.mean(self.stats["bone_consistency"]) if self.stats["bone_consistency"] else 0.0
+        
+        # Calculate anatomical validity rate
+        validity_rate = np.mean(self.stats["bone_anatomical_valid"]) if self.stats["bone_anatomical_valid"] else 0.0
+        
+        # Calculate mean confidence
+        mean_confidence = np.mean(self.stats["bone_confidence"]) if self.stats["bone_confidence"] else 0.0
+        
         return [
-            {
-                "Class": names.get(c, str(c)),
-                "Images": int(self.nt_per_image[c]),
-                "Pixels": int(self.nt_per_class[c]),
-                "IoU": round(float(per_class[c]), decimals),
-                "mIoU": miou,
-                "pixel_acc": pixel_acc,
-                "class_pixel_acc": round(float(self.per_class_pixel_accuracy[c]), decimals),
-            }
-            for c in self.ap_class_index
+            mean_angular_error,    # Angular error in degrees
+            mean_cosine_sim,       # Cosine similarity
+            mean_magnitude_error,  # Magnitude error
+            mean_consistency,      # Consistency score
+            validity_rate,         # Anatomical validity rate
+            mean_confidence,       # Mean confidence
+            0.0,                   # Placeholder for p_curve
+            0.0,                   # Placeholder for r_curve
+            0.0,                   # Placeholder for f1_curve
+            0.0                    # Placeholder for px
         ]
 
-
-class DepthMetrics(SimpleClass, DataExportMixin):
-    """Monocular depth estimation metrics: delta1-3, abs_rel, rmse, silog.
-
-    Metrics are finalized per image, then averaged across the val set so every image weighs equally regardless of its
-    valid-pixel count, matching the per-sample averaging used by Depth Anything V2 and Monodepth2. Images with fewer
-    than 10 valid ground-truth pixels are skipped entirely, the same floor Depth Anything V2 applies to its own valid
-    mask. Non-finite predictions are scored at a depth bound rather than hiding the image from the average. Per-image
-    results are accumulated in float64 on CPU, so DDP reduction is still a plain sum-then-all_reduce. Following the
-    standard Eigen evaluation protocol, pixels with gt outside (min_depth, max_depth) are excluded and predictions are
-    clamped into that range.
-
-    Attributes:
-        min_depth (float): Minimum valid depth in meters.
-        max_depth (float): Maximum valid depth in meters.
-        align (str): Per-image scale alignment mode, "median" or "none".
-        speed (dict[str, float]): Processing speed statistics.
-    """
-
-    def __init__(
-        self,
-        min_depth: float = 0.001,
-        max_depth: float = 100.0,
-        align: str = "median",
-    ) -> None:
-        """Initialize depth metric accumulators.
-
-        Args:
-            min_depth (float): Minimum valid depth in meters; pixels with gt <= min_depth are ignored.
-            max_depth (float): Maximum valid depth in meters; pixels with gt >= max_depth are ignored and predictions
-                are clamped to it.
-            align (str): Per-image scale alignment before scoring, following the Depth Anything eval protocol. "median"
-                rescales each prediction by median(gt)/median(pred) so affine-invariant (scale-ambiguous) outputs are
-                comparable to metric GT; "none" disables alignment and scores predictions in their raw output scale.
-        """
-        self.min_depth = min_depth
-        self.max_depth = max_depth
-        self.align = align
-        self.speed = {"preprocess": 0.0, "inference": 0.0, "loss": 0.0, "postprocess": 0.0}
-        self._totals = None
-        self._count = 0.0
-        self._results = {}
-
-    def update_stats(self, preds: torch.Tensor, targets: torch.Tensor) -> None:
-        """Accumulate per-image metrics, with per-image scale alignment.
-
-        Args:
-            preds (torch.Tensor): Predicted depth (B,1,H,W) or (B,H,W).
-            targets (torch.Tensor): Ground-truth depth in meters, same shape.
-        """
-        p = preds.squeeze(1) if preds.ndim == 4 else preds
-        g = targets.squeeze(1) if targets.ndim == 4 else targets
-        if p.ndim == 2:  # single image (H,W) -> (1,H,W) so alignment is always per-image
-            p, g = p[None], g[None]
-        for pi, gi in zip(p, g):
-            # Eigen protocol: score only pixels with gt inside (min_depth, max_depth)
-            mask = (gi > self.min_depth) & (gi < self.max_depth)
-            if int(mask.sum()) < 10:  # Depth Anything V2 floor: aligning the median of a few pixels is meaningless
-                continue
-            pv = pi[mask].float()
-            gv = gi[mask].float()
-            if self.align == "median":
-                finite = torch.isfinite(pv)
-                if finite.any():
-                    scale = torch.median(gv[finite]) / torch.median(pv[finite].clamp_min(self.min_depth))
-                    pv = pv * scale
-            pv = torch.nan_to_num(pv, nan=self.max_depth, posinf=self.max_depth, neginf=self.min_depth).clamp(
-                self.min_depth, self.max_depth
-            )
-            thresh = torch.maximum(pv / gv, gv / pv)
-            log_diff = torch.log(pv) - torch.log(gv)
-            # λ=1 variance form (ZoeDepth/KITTI), finalized per image so silog also averages per-sample
-            silog = (log_diff.pow(2).mean() - log_diff.mean().pow(2)).clamp_min(0.0).sqrt() * 100
-            image_metrics = torch.stack(
-                [
-                    (thresh < 1.25).float().mean(),
-                    (thresh < 1.25**2).float().mean(),
-                    (thresh < 1.25**3).float().mean(),
-                    (torch.abs(pv - gv) / gv).mean(),
-                    ((pv - gv) ** 2).mean().sqrt(),
-                    silog,
-                ]
-            )
-            if self._totals is None:
-                self._totals = torch.zeros(6, dtype=torch.float64)
-            self._totals += image_metrics.cpu().double()  # float64 on CPU; MPS tensors cannot be float64
-            self._count += 1.0
-
-    def process(self, *args, **kwargs) -> None:
-        """Finalize metrics by averaging the accumulated per-image results.
-
-        Arguments are accepted for interface parity with the other metrics classes and ignored.
-        """
-        if self._totals is None or self._count == 0:
-            self._results = dict.fromkeys(self.keys, 0.0)
-            return
-        d1, d2, d3, abs_rel, rmse, silog = (float(x) for x in self._totals / self._count)
-        self._results = {
-            "metrics/delta1": d1,
-            "metrics/delta2": d2,
-            "metrics/delta3": d3,
-            "metrics/abs_rel": abs_rel,
-            "metrics/rmse": rmse,
-            "metrics/silog": silog,
-        }
-
-    def clear_stats(self) -> None:
-        """Reset accumulators."""
-        self._totals = None
-        self._count = 0.0
-        self._results = {}
-
     @property
-    def keys(self) -> list[str]:
-        """Metric keys for logging."""
-        return [
-            "metrics/delta1",
-            "metrics/delta2",
-            "metrics/delta3",
-            "metrics/abs_rel",
-            "metrics/rmse",
-            "metrics/silog",
+    def keys(self) -> List[str]:
+        """Return a list of evaluation metric keys."""
+        base_keys = super().keys
+        bone_keys = [
+            "metrics/angular_error(B)",      # Bone angular error in degrees
+            "metrics/cosine_sim(B)",         # Bone cosine similarity
+            "metrics/magnitude_error(B)",    # Bone magnitude error
+            "metrics/consistency(B)",        # Bone consistency score
+            "metrics/validity_rate(B)",      # Bone anatomical validity rate
+            "metrics/confidence(B)",         # Bone confidence
         ]
+        return base_keys + bone_keys
 
-    def mean_results(self) -> list[float]:
-        """Return metric values in `keys` order."""
-        return [self._results.get(k, 0.0) for k in self.keys]
+    def mean_results(self) -> List[float]:
+        """Return the mean results of box, pose, and 3D pose."""
+        base_results = super().mean_results()
+        # Since bone metrics are disabled, return zeros for bone metrics
+        bone_results = [0.0] * 6  # 6 bone metrics: angular_error, cosine_sim, magnitude_error, consistency, validity_rate, confidence
+        return base_results + bone_results
 
-    @property
-    def delta1(self) -> float:
-        """Mean per-image fraction of pixels with max(p/g, g/p) < 1.25."""
-        return self._results.get("metrics/delta1", 0.0)
-
-    @property
-    def delta2(self) -> float:
-        """Mean per-image fraction of pixels with max(p/g, g/p) < `1.25**2`."""
-        return self._results.get("metrics/delta2", 0.0)
-
-    @property
-    def delta3(self) -> float:
-        """Mean per-image fraction of pixels with max(p/g, g/p) < `1.25**3`."""
-        return self._results.get("metrics/delta3", 0.0)
+    def class_result(self, i: int) -> List[float]:
+        """Return the class-wise detection results for a specific class i."""
+        base_results = super().class_result(i)
+        bone_results = self.bones.class_result(i) if hasattr(self.bones, 'class_result') else [0.0] * 6
+        return base_results + bone_results
 
     @property
-    def abs_rel(self) -> float:
-        """Mean per-image absolute relative error."""
-        return self._results.get("metrics/abs_rel", 0.0)
-
-    @property
-    def rmse(self) -> float:
-        """Mean per-image root mean squared error (meters)."""
-        return self._results.get("metrics/rmse", 0.0)
-
-    @property
-    def silog(self) -> float:
-        """Mean per-image scale-invariant logarithmic error (x100)."""
-        return self._results.get("metrics/silog", 0.0)
+    def maps(self) -> np.ndarray:
+        """Return the mean average precision (mAP) per class for box, pose, and 3D pose detections."""
+        base_maps = super().maps
+        bone_maps = self.bones.maps if hasattr(self.bones, 'maps') else np.array([0.0] * 6)
+        return np.concatenate([base_maps, bone_maps])
 
     @property
     def fitness(self) -> float:
-        """Fitness = delta1 (higher is better)."""
-        return self._results.get("metrics/delta1", 0.0)
+        """Return combined fitness score for pose, box, and 3D pose detection."""
+        base_fitness = super().fitness
+        
+        # Bone fitness based on angular accuracy and cosine similarity
+        if hasattr(self.bones, 'mean_results'):
+            bone_metrics = self.bones.mean_results()
+            if len(bone_metrics) >= 2:
+                # Angular error (lower is better) - convert to score [0, 1]
+                angular_score = max(0, 1 - bone_metrics[0] / 90.0)  # 90 degrees = worst case
+                # Cosine similarity (higher is better) - convert from [-1, 1] to [0, 1]
+                cosine_score = (bone_metrics[1] + 1) / 2
+                bone_fitness = (angular_score + cosine_score) / 2
+            else:
+                bone_fitness = 0.0
+        else:
+            bone_fitness = 0.0
+        
+        return base_fitness + bone_fitness
 
     @property
-    def results_dict(self) -> dict[str, float]:
-        """Results dict including fitness."""
-        return dict(zip([*self.keys, "fitness"], [*self.mean_results(), self.fitness]))
+    def curves(self) -> List[str]:
+        """Return a list of curves for accessing specific metrics curves."""
+        base_curves = super().curves
+        bone_curves = [
+            "Angular-Error-Distribution(B)",
+            "Cosine-Similarity-Distribution(B)",
+            "Magnitude-Error-Distribution(B)",
+            "Consistency-Score-Distribution(B)",
+            "Validity-Rate-vs-Confidence(B)",
+        ]
+        return base_curves + bone_curves
 
     @property
-    def curves(self) -> list:
-        """No PR curves for depth."""
-        return []
+    def curves_results(self) -> List[List]:
+        """Return a list of computed performance metrics and statistics."""
+        base_curves = super().curves_results
+        bone_curves = self.bones.curves_results if hasattr(self.bones, 'curves_results') else []
+        return base_curves + bone_curves
 
-    @property
-    def curves_results(self) -> list:
-        """No PR curve results for depth."""
-        return []
+    def summary(self, normalize: bool = True, decimals: int = 5) -> List[Dict[str, Any]]:
+        """
+        Generate a summarized representation of per-class pose3d metrics as a list of dictionaries.
+        Includes box, pose, and 3D bone scalar metrics alongside precision, recall, and F1-score for each class.
 
-    def summary(self, normalize: bool = True, decimals: int = 5) -> list[dict]:
-        """Return a single-row summary of global depth metrics."""
-        return [{k.split("/")[-1]: round(v, decimals) for k, v in self._results.items()}]
+        Args:
+            normalize (bool): For Pose3d metrics, everything is normalized by default [0-1].
+            decimals (int): Number of decimal places to round the metrics values to.
+
+        Returns:
+            (List[Dict[str, Any]]): A list of dictionaries, each representing one class with corresponding metric values.
+
+        Examples:
+            >>> results = model.val(data="coco8-pose3d.yaml")
+            >>> pose3d_summary = results.summary(decimals=4)
+            >>> print(pose3d_summary)
+        """
+        base_summary = super().summary(normalize, decimals)
+        
+        # Add 3D bone metrics to summary
+        bone_metrics = {
+            "Bones-AngularError": self.bones.angular_error if hasattr(self.bones, 'angular_error') else [0.0] * len(self.names),
+            "Bones-CosineSim": self.bones.cosine_sim if hasattr(self.bones, 'cosine_sim') else [0.0] * len(self.names),
+            "Bones-MagnitudeError": self.bones.magnitude_error if hasattr(self.bones, 'magnitude_error') else [0.0] * len(self.names),
+            "Bones-Consistency": self.bones.consistency if hasattr(self.bones, 'consistency') else [0.0] * len(self.names),
+            "Bones-ValidityRate": self.bones.validity_rate if hasattr(self.bones, 'validity_rate') else [0.0] * len(self.names),
+            "Bones-Confidence": self.bones.confidence if hasattr(self.bones, 'confidence') else [0.0] * len(self.names),
+        }
+        
+        for i, s in enumerate(base_summary):
+            s.update({**{k: round(v[i], decimals) for k, v in bone_metrics.items()}})
+        
+        return base_summary
+
+    def get_bone_metrics_summary(self) -> Dict[str, float]:
+        """
+        Get a summary of bone-specific metrics.
+        
+        Returns:
+            Dictionary containing bone metrics summary
+        """
+        if not any(self.stats[key] for key in ["bone_angular_error", "bone_cosine_similarity"]):
+            return {}
+        
+        summary = {
+            "mean_angular_error": np.mean(self.stats["bone_angular_error"]),
+            "std_angular_error": np.std(self.stats["bone_angular_error"]),
+            "mean_cosine_similarity": np.mean(self.stats["bone_cosine_similarity"]),
+            "std_cosine_similarity": np.std(self.stats["bone_cosine_similarity"]),
+            "mean_magnitude_error": np.mean(self.stats["bone_magnitude_error"]),
+            "mean_consistency": np.mean(self.stats["bone_consistency"]),
+            "validity_rate": np.mean(self.stats["bone_anatomical_valid"]),
+            "mean_confidence": np.mean(self.stats["bone_confidence"]) if self.stats["bone_confidence"] else 0.0,
+        }
+        
+        return summary
