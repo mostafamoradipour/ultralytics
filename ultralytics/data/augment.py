@@ -1362,6 +1362,9 @@ class RandomPerspective(BaseTransform):
     def apply_semantic(self, labels: dict[str, Any], params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Apply affine transformation to semantic segmentation mask.
 
+        For pose3d tasks (when bones are present), only translation and scaling are applied to preserve
+        3D bone orientations in camera coordinate system.
+
         Args:
             labels (dict[str, Any]): Dictionary containing 'semantic_mask'.
             params (dict | None): Parameters from get_params, including 'M' and 'size'.
@@ -1385,28 +1388,54 @@ class RandomPerspective(BaseTransform):
     def apply_depth(self, labels: dict[str, Any], params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Apply the same projective warp to metric depth maps.
 
-        Depth values remain in meters; only their spatial support is warped. Nearest-neighbor interpolation avoids
-        manufacturing spurious near-zero "valid" pixels when sparse or invalid regions border real depth.
+        # For pose3d: only apply translation and scaling (preserve 3D bone orientations)
+        has_bones = instances.bones is not None and len(instances.bones) > 0
+        if has_bones:
+            # Temporarily disable rotation, shear, and perspective for bones
+            original_degrees = self.degrees
+            original_shear = self.shear
+            original_perspective = self.perspective
+            self.degrees = 0.0
+            self.shear = 0.0
+            self.perspective = 0.0
 
-        Args:
-            labels (dict[str, Any]): Dictionary containing 'depth'.
-            params (dict | None): Parameters from get_params, including 'M' and 'size'.
+        border = labels.pop("mosaic_border", self.border)
+        self.size = img.shape[1] + border[1] * 2, img.shape[0] + border[0] * 2  # w, h
+        # M is affine matrix
+        # Scale for func:`box_candidates`
+        img, M, scale = self.affine_transform(img, border)
 
-        Returns:
-            (dict): Updated labels with warped depth map, zero-filled outside the source image.
-        """
-        depth = labels.get("depth")
-        if depth is None:
-            return labels
+        # Restore original values if we modified them
+        if has_bones:
+            self.degrees = original_degrees
+            self.shear = original_shear
+            self.perspective = original_perspective
 
-        M = params["M"]
-        size = params["size"]
-        if (size[0] != depth.shape[1] or size[1] != depth.shape[0]) or (M != np.eye(3)).any():
-            if self.perspective:
-                depth = cv2.warpPerspective(depth, M, dsize=size, flags=cv2.INTER_NEAREST, borderValue=0)
-            else:
-                depth = cv2.warpAffine(depth, M[:2], dsize=size, flags=cv2.INTER_NEAREST, borderValue=0)
-        labels["depth"] = depth
+        bboxes = self.apply_bboxes(instances.bboxes, M)
+
+        segments = instances.segments
+        keypoints = instances.keypoints
+        bones = instances.bones  # Preserve bones (they're in camera coordinates, unaffected by 2D transforms)
+        # Update bboxes if there are segments.
+        if len(segments):
+            bboxes, segments = self.apply_segments(segments, M)
+
+        if keypoints is not None:
+            keypoints = self.apply_keypoints(keypoints, M)
+        new_instances = Instances(bboxes, segments, keypoints, bones, bbox_format="xyxy", normalized=False)
+        # Clip
+        new_instances.clip(*self.size)
+
+        # Filter instances
+        instances.scale(scale_w=scale, scale_h=scale, bbox_only=True)
+        # Make the bboxes have the same scale with new_bboxes
+        i = self.box_candidates(
+            box1=instances.bboxes.T, box2=new_instances.bboxes.T, area_thr=0.01 if len(segments) else 0.10
+        )
+        labels["instances"] = new_instances[i]
+        labels["cls"] = cls[i]
+        labels["img"] = img
+        labels["resized_shape"] = img.shape[:2]
         return labels
 
     @staticmethod
@@ -2363,7 +2392,7 @@ class Format(BaseTransform):
         normalize: bool = True,
         return_mask: bool = False,
         return_keypoint: bool = False,
-        return_bone: bool=False,
+        return_bone: bool = False,
         return_obb: bool = False,
         mask_ratio: int = 4,
         mask_overlap: bool = True,
@@ -2901,7 +2930,14 @@ def v8_transforms(dataset, imgsz: int, hyp: IterableSimpleNamespace) -> Compose:
             )
         )
     flip_idx = dataset.data.get("flip_idx", [])  # for keypoints augmentation
-    if getattr(dataset, "use_keypoints", False):
+    use_bones = dataset.use_bones  # Check if pose3d task
+    
+    # For pose3d: disable vertical flip (would incorrectly transform 3D bone vectors)
+    if use_bones:
+        hyp.flipud = 0.0  # Disable vertical flip for pose3d
+        LOGGER.info("Pose3d task detected: disabling vertical flip to preserve 3D bone orientations in camera coordinates.")
+    
+    if dataset.use_keypoints:
         kpt_shape = dataset.data.get("kpt_shape", None)
         if len(flip_idx) == 0 and (hyp.fliplr > 0.0 or hyp.flipud > 0.0):
             hyp.fliplr = hyp.flipud = 0.0  # both fliplr and flipud require flip_idx
