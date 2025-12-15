@@ -241,7 +241,7 @@ jobs:
               for derivative in "${derivative_array[@]}"; do
                 # Determine derivative tags
                 derivative_tag=$(echo "$derivative" | sed 's/Dockerfile-/latest-/')
-                derivative_version_tag=$(echo "$derivative_tag" | sed "s/latest/${{ steps.get_version.outputs.version }}/")
+                derivative_version_tag=$(echo "$derivative_tag" | sed "s|latest|${{ steps.get_version.outputs.version }}|")
 
                 echo "Building $derivative -> $derivative_tag"
                 docker build \
@@ -342,18 +342,10 @@ jobs:
                 fi
               done
 
-              # Check each image so new derivatives receive version tags without overwriting existing releases.
-              if [[ "${{ matrix.dockerfile }}" != "Dockerfile-conda" ]]; then
-                version_tag=$(echo "$tag" | sed "s/latest/${{ steps.get_version.outputs.version }}/")
-                for registry in ultralytics/ultralytics ghcr.io/ultralytics/ultralytics; do
-                  version_image="$registry:$version_tag"
-                  if ! manifest=$(docker buildx imagetools inspect "$version_image" 2>&1); then
-                    if [[ "$manifest" != *": not found" ]]; then
-                      printf '%s\n' "$manifest" >&2
-                      exit 1
-                    fi
-                    docker push "$version_image"
-                  fi
-                done
+              # Push version tag if new release
+              if [[ "${{ steps.check_tag.outputs.new_release }}" == "true" && "${{ matrix.dockerfile }}" != "Dockerfile-conda" ]]; then
+                version_tag=$(echo "$tag" | sed "s|latest|${{ steps.get_version.outputs.version }}|")
+                docker push "ultralytics/ultralytics:$version_tag"
+                docker push "ghcr.io/ultralytics/ultralytics:$version_tag"
               fi
             done
