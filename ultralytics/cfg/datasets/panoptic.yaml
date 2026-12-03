@@ -1,0 +1,26 @@
+# Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
+
+# CMU Panoptic Studio (converted to YOLO Pose3D format)
+# Documentation: https://docs.ultralytics.com/datasets/pose3d/panoptic/
+# Example usage: yolo pose3d train data=panoptic.yaml model=yolo11n-pose3d.pt epochs=100
+# parent
+# ├── ultralytics
+# └── datasets
+#     └── Panoptic-YOLO  ← converted dataset (see Panoptic dataset guide)
+
+path: Panoptic-YOLO # dataset root dir
+train: images/train # train images (relative to 'path')
+val: images/val # val images (relative to 'path')
+
+# Keypoints (COCO-17, x, y, visibility)
+kpt_shape: [17, 3]
+
+# 3D bone unit vectors in camera coordinates (dx, dy, dz)
+bone_shape: [13, 3]
+
+# Required for horizontal flip augmentation
+flip_idx: [0, 2, 1, 4, 3, 6, 5, 8, 7, 10, 9, 12, 11, 14, 13, 16, 15]
+
+# Classes
+names:
+  0: person
