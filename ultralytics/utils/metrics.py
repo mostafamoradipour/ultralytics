@@ -7,13 +7,12 @@ import math
 import warnings
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Tuple, Union, Optional
+from typing import Any
 
 import numpy as np
 import torch
 
 from ultralytics.utils import LOGGER, DataExportMixin, SimpleClass, TryExcept, plt_settings
-from ultralytics.utils.plotting import colors
 from ultralytics.utils.torch_utils import autocast
 
 OKS_SIGMA = (
@@ -1195,7 +1194,7 @@ class DetMetrics(SimpleClass, DataExportMixin):
             stat (dict[str, Any]): Dictionary containing new statistical values to append. Keys should match existing
                 keys in self.stats, plus 'im_name' for per-image metrics.
         """
-        for k in self.stats.keys():
+        for k in self.stats:
             if k in stat:  # Only append if the key exists in the incoming stat
                 self.stats[k].append(stat[k])
 
@@ -1216,10 +1215,10 @@ class DetMetrics(SimpleClass, DataExportMixin):
                 # Filter out non-array values and check array dimensions
                 valid_arrays = []
                 for arr in v:
-                    if hasattr(arr, 'size') and hasattr(arr, 'ndim'):  # Check if it's a numpy array
+                    if hasattr(arr, "size") and hasattr(arr, "ndim"):  # Check if it's a numpy array
                         if arr.size > 0 and arr.ndim > 0:
                             valid_arrays.append(arr)
-                
+
                 if valid_arrays:
                     stats[k] = np.concatenate(valid_arrays, 0)
                 else:
@@ -1528,12 +1527,11 @@ class OBBMetrics(DetMetrics):
 
 
 class Pose3dMetrics(PoseMetrics):
-    """
-    Calculate and aggregate detection, pose, and 3D pose metrics over a given set of classes.
+    """Calculate and aggregate detection, pose, and 3D pose metrics over a given set of classes.
 
-    This class extends PoseMetrics to include 3D pose estimation metrics for bone orientations
-    as unit vectors in camera coordinate system. Bones are treated as 3D vector orientations
-    rather than detection targets, with metrics focused on angular accuracy and consistency.
+    This class extends PoseMetrics to include 3D pose estimation metrics for bone orientations as unit vectors in camera
+    coordinate system. Bones are treated as 3D vector orientations rather than detection targets, with metrics focused
+    on angular accuracy and consistency.
 
     Attributes:
         names (Dict[int, str]): Dictionary of class names.
@@ -1542,7 +1540,8 @@ class Pose3dMetrics(PoseMetrics):
         bones (Metric): An instance of the Metric class for storing 3D bone metrics.
         speed (Dict[str, float]): A dictionary for storing execution times of different parts of the detection process.
         task (str): The task type, set to 'pose3d'.
-        stats (Dict[str, List]): A dictionary containing lists for true positives, confidence scores, predicted classes, target classes, and target images.
+        stats (Dict[str, List]): A dictionary containing lists for true positives, confidence scores, predicted classes,
+            target classes, and target images.
         nt_per_class: Number of targets per class.
         nt_per_image: Number of targets per image.
 
@@ -1561,28 +1560,29 @@ class Pose3dMetrics(PoseMetrics):
         _calculate_bone_consistency_metrics: Calculate consistency metrics across bone predictions.
     """
 
-    def __init__(self, names: Dict[int, str] = {}) -> None:
-        """
-        Initialize the Pose3dMetrics class with directory path, class names, and plotting options.
+    def __init__(self, names: dict[int, str] | None = None) -> None:
+        """Initialize the Pose3dMetrics class with directory path, class names, and plotting options.
 
         Args:
             names (Dict[int, str], optional): Dictionary of class names.
         """
+        if names is None:
+            names = {}
         super().__init__(names)
         self.task = "pose3d"
-        
+
         # Bone-specific statistics for 3D vector orientations (2 essential metrics)
-        self.stats["bone_angular_error"] = []      # Angular error in degrees between pred and GT bone vectors
+        self.stats["bone_angular_error"] = []  # Angular error in degrees between pred and GT bone vectors
         self.stats["bone_cosine_similarity"] = []  # Cosine similarity between pred and GT bone vectors
-        
+
         # Cached bone metrics (computed in process() before stats are cleared)
         self._cached_bone_metrics = [0.0, 0.0]  # [angular_error, cosine_sim]
 
-    def add_bone_metrics(self, pred_bones: np.ndarray, gt_bones: np.ndarray, 
-                        confidence_scores: Optional[np.ndarray] = None):
-        """
-        Add bone orientation metrics from predictions and ground truth.
-        
+    def add_bone_metrics(
+        self, pred_bones: np.ndarray, gt_bones: np.ndarray, confidence_scores: np.ndarray | None = None
+    ):
+        """Add bone orientation metrics from predictions and ground truth.
+
         Args:
             pred_bones: Predicted bone vectors (N, num_bones, 3) - should be unit vectors
             gt_bones: Ground truth bone vectors (N, num_bones, 3) - should be unit vectors
@@ -1590,48 +1590,48 @@ class Pose3dMetrics(PoseMetrics):
         """
         if pred_bones is None or gt_bones is None or len(pred_bones) == 0:
             return
-            
+
         # Ensure inputs are numpy arrays
         pred_bones = np.asarray(pred_bones)
         gt_bones = np.asarray(gt_bones)
-        
+
         # Calculate angular metrics (the 2 essential bone metrics)
         angular_errors, cosine_sims = self._calculate_bone_angular_metrics(pred_bones, gt_bones)
-        
+
         # Add to statistics
         self.stats["bone_angular_error"].extend(angular_errors.flatten().tolist())
         self.stats["bone_cosine_similarity"].extend(cosine_sims.flatten().tolist())
 
-    def _calculate_bone_angular_metrics(self, pred_bones: np.ndarray, gt_bones: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        Calculate angular accuracy metrics for bone orientations.
-        
+    def _calculate_bone_angular_metrics(
+        self, pred_bones: np.ndarray, gt_bones: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Calculate angular accuracy metrics for bone orientations.
+
         Args:
             pred_bones: Predicted bone vectors (N, num_bones, 3)
             gt_bones: Ground truth bone vectors (N, num_bones, 3)
-            
+
         Returns:
             Tuple of (angular_errors, cosine_similarities)
         """
         # Normalize vectors to ensure they are unit vectors
         pred_norms = np.linalg.norm(pred_bones, axis=-1, keepdims=True)
         gt_norms = np.linalg.norm(gt_bones, axis=-1, keepdims=True)
-        
+
         pred_normalized = pred_bones / (pred_norms + 1e-8)
         gt_normalized = gt_bones / (gt_norms + 1e-8)
-        
+
         # Calculate cosine similarity between predicted and ground truth vectors
         cosine_similarities = np.sum(pred_normalized * gt_normalized, axis=-1)
         cosine_similarities = np.clip(cosine_similarities, -1.0, 1.0)  # Ensure valid range
-        
+
         # Calculate angular error in degrees (use abs to handle direction ambiguity)
         angular_errors = np.arccos(np.abs(cosine_similarities)) * 180.0 / np.pi
-        
+
         return angular_errors, cosine_similarities
 
-    def process(self, save_dir: Path = Path("."), plot: bool = False, on_plot=None) -> Dict[str, np.ndarray]:
-        """
-        Process the detection, pose, and 3D pose metrics over the given set of predictions.
+    def process(self, save_dir: Path = Path("."), plot: bool = False, on_plot=None) -> dict[str, np.ndarray]:
+        """Process the detection, pose, and 3D pose metrics over the given set of predictions.
 
         Args:
             save_dir (Path): Path to save plots. Defaults to Path(".").
@@ -1646,37 +1646,36 @@ class Pose3dMetrics(PoseMetrics):
         mean_angular_error = np.mean(self.stats["bone_angular_error"]) if self.stats["bone_angular_error"] else 0.0
         mean_cosine_sim = np.mean(self.stats["bone_cosine_similarity"]) if self.stats["bone_cosine_similarity"] else 0.0
         self._cached_bone_metrics = [float(mean_angular_error), float(mean_cosine_sim)]
-        
+
         stats = super().process(save_dir, plot, on_plot=on_plot)  # process box and pose stats
         return stats
 
-    def _process_bone_metrics(self) -> List[float]:
-        """
-        Return cached bone metrics for unit vector orientations.
-        
+    def _process_bone_metrics(self) -> list[float]:
+        """Return cached bone metrics for unit vector orientations.
+
         Returns:
             List of 2 bone metric results: [angular_error, cosine_similarity]
         """
         return self._cached_bone_metrics
 
     @property
-    def keys(self) -> List[str]:
+    def keys(self) -> list[str]:
         """Return a list of evaluation metric keys."""
         base_keys = super().keys
         bone_keys = [
-            "metrics/angular_error(B)",      # Bone angular error in degrees (lower is better)
-            "metrics/cosine_sim(B)",         # Bone cosine similarity (higher is better)
+            "metrics/angular_error(B)",  # Bone angular error in degrees (lower is better)
+            "metrics/cosine_sim(B)",  # Bone cosine similarity (higher is better)
         ]
         return base_keys + bone_keys
 
-    def mean_results(self) -> List[float]:
+    def mean_results(self) -> list[float]:
         """Return the mean results of box, pose, and 3D pose."""
         base_results = super().mean_results()
         # Get the 2 bone metrics from _process_bone_metrics
         bone_metrics = self._process_bone_metrics()  # [angular_error, cosine_sim]
         return base_results + bone_metrics
 
-    def class_result(self, i: int) -> List[float]:
+    def class_result(self, i: int) -> list[float]:
         """Return the class-wise detection results for a specific class i."""
         base_results = super().class_result(i)
         # Bone metrics are global (not per-class), so return the same values for all classes
@@ -1692,7 +1691,7 @@ class Pose3dMetrics(PoseMetrics):
     def fitness(self) -> float:
         """Return combined fitness score for pose, box, and 3D pose detection."""
         base_fitness = super().fitness
-        
+
         # Bone fitness based on angular accuracy and cosine similarity
         bone_metrics = self._process_bone_metrics()
         if len(bone_metrics) >= 2 and (self.stats["bone_angular_error"] or self.stats["bone_cosine_similarity"]):
@@ -1703,30 +1702,30 @@ class Pose3dMetrics(PoseMetrics):
             bone_fitness = (angular_score + cosine_score) / 2
         else:
             bone_fitness = 0.0
-        
+
         return base_fitness + bone_fitness
 
     @property
-    def curves(self) -> List[str]:
+    def curves(self) -> list[str]:
         """Return a list of curves for accessing specific metrics curves."""
         return super().curves  # No additional bone curves
 
     @property
-    def curves_results(self) -> List[List]:
+    def curves_results(self) -> list[list]:
         """Return a list of computed performance metrics and statistics."""
         return super().curves_results  # No additional bone curves
 
-    def summary(self, normalize: bool = True, decimals: int = 5) -> List[Dict[str, Any]]:
-        """
-        Generate a summarized representation of per-class pose3d metrics as a list of dictionaries.
-        Includes box, pose, and 3D bone scalar metrics alongside precision, recall, and F1-score for each class.
+    def summary(self, normalize: bool = True, decimals: int = 5) -> list[dict[str, Any]]:
+        """Generate a summarized representation of per-class pose3d metrics as a list of dictionaries. Includes box,
+        pose, and 3D bone scalar metrics alongside precision, recall, and F1-score for each class.
 
         Args:
             normalize (bool): For Pose3d metrics, everything is normalized by default [0-1].
             decimals (int): Number of decimal places to round the metrics values to.
 
         Returns:
-            (List[Dict[str, Any]]): A list of dictionaries, each representing one class with corresponding metric values.
+            (List[Dict[str, Any]]): A list of dictionaries, each representing one class with corresponding metric
+                values.
 
         Examples:
             >>> results = model.val(data="coco8-pose3d.yaml")
@@ -1734,26 +1733,25 @@ class Pose3dMetrics(PoseMetrics):
             >>> print(pose3d_summary)
         """
         base_summary = super().summary(normalize, decimals)
-        
+
         # Add 3D bone metrics to summary (global metrics, same for all classes)
         bone_metrics = self._process_bone_metrics()
         for s in base_summary:
             s["Bones-AngularError"] = round(bone_metrics[0], decimals)
             s["Bones-CosineSim"] = round(bone_metrics[1], decimals)
-        
+
         return base_summary
 
-    def get_bone_metrics_summary(self) -> Dict[str, float]:
-        """
-        Get a summary of bone-specific metrics (uses cached values).
-        
+    def get_bone_metrics_summary(self) -> dict[str, float]:
+        """Get a summary of bone-specific metrics (uses cached values).
+
         Returns:
             Dictionary containing bone metrics summary
         """
         bone_metrics = self._process_bone_metrics()
         if bone_metrics[0] == 0.0 and bone_metrics[1] == 0.0:
             return {}
-        
+
         return {
             "mean_angular_error": bone_metrics[0],
             "mean_cosine_similarity": bone_metrics[1],

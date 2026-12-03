@@ -10,13 +10,13 @@ The [CMU Panoptic Studio](http://domedb.perception.cs.cmu.edu/) provides multi-v
 
 ## Layout
 
-| Path | Role |
-| ---- | ---- |
-| `datasets/Panoptic/` | Raw sequences (`Events`, `Haggling`, `Ultimatum`, …) |
-| `datasets/Panoptic-YOLO/` | Converted images and labels |
-| `datasets/panoptic.yaml` | Project YAML (`path: datasets/Panoptic-YOLO`) |
+| Path                                     | Role                                                   |
+| ---------------------------------------- | ------------------------------------------------------ |
+| `datasets/Panoptic/`                     | Raw sequences (`Events`, `Haggling`, `Ultimatum`, …)   |
+| `datasets/Panoptic-YOLO/`                | Converted images and labels                            |
+| `datasets/panoptic.yaml`                 | Project YAML (`path: datasets/Panoptic-YOLO`)          |
 | `ultralytics/cfg/datasets/panoptic.yaml` | Package YAML (`path: Panoptic-YOLO` under `datasets/`) |
-| `datasets/process.py` | Conversion script |
+| `datasets/process.py`                    | Conversion script                                      |
 
 ## Dataset YAML
 
@@ -91,13 +91,13 @@ For **staged fine-tuning** (detection heads → bone head → full model), see [
 
 ### Recommended hyperparameters
 
-| Parameter | Typical value | Notes |
-| --------- | ------------- | ----- |
-| `imgsz` | `960` | Matches HD Panoptic crops |
-| `pose` | `24.0` | Pose loss gain |
-| `bone` | `6.0` | Bone loss gain |
-| `degrees` / `shear` / `perspective` | `0.0` | Keep disabled for camera-space bones |
-| `mosaic` / `mixup` / `cutmix` | Moderate | See [augmentation guide](../../guides/pose3d-augmentation.md) |
+| Parameter                           | Typical value | Notes                                                         |
+| ----------------------------------- | ------------- | ------------------------------------------------------------- |
+| `imgsz`                             | `960`         | Matches HD Panoptic crops                                     |
+| `pose`                              | `24.0`        | Pose loss gain                                                |
+| `bone`                              | `6.0`         | Bone loss gain                                                |
+| `degrees` / `shear` / `perspective` | `0.0`         | Keep disabled for camera-space bones                          |
+| `mosaic` / `mixup` / `cutmix`       | Moderate      | See [augmentation guide](../../guides/pose3d-augmentation.md) |
 
 Checkpoints are saved under `runs/pose3d/` by default. This project also keeps versioned weights under `weights/` (`yolo11n-pose3d-v1.pt`, etc.); see `weights/model_versions.json`.
 

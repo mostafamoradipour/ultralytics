@@ -18,11 +18,11 @@ This guide describes a **staged fine-tuning** workflow used with CMU Panoptic da
 
 The Pose3D head exposes named branches for freezing:
 
-| Name | Role |
-| ---- | ---- |
-| `cv2` | Box regression |
-| `cv3` | Classification |
-| `cv4` | 2D keypoints |
+| Name  | Role                 |
+| ----- | -------------------- |
+| `cv2` | Box regression       |
+| `cv3` | Classification       |
+| `cv4` | 2D keypoints         |
 | `cv5` | 3D bone orientations |
 
 Layers `0–10` are the YOLO11n backbone in the default YAML.

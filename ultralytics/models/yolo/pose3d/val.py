@@ -1,7 +1,9 @@
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
 
+from __future__ import annotations
+
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any
 
 import numpy as np
 import torch
@@ -12,11 +14,10 @@ from ultralytics.utils.metrics import OKS_SIGMA, Pose3dMetrics, kpt_iou
 
 
 class Pose3dValidator(DetectionValidator):
-    """
-    A class extending the DetectionValidator class for validation based on a Pose3d model.
+    """A class extending the DetectionValidator class for validation based on a Pose3d model.
 
-    This validator is specifically designed for 3D pose estimation tasks, handling keypoints, bone orientations,
-    and implementing specialized metrics for pose3d evaluation.
+    This validator is specifically designed for 3D pose estimation tasks, handling keypoints, bone orientations, and
+    implementing specialized metrics for pose3d evaluation.
 
     Attributes:
         sigma (np.ndarray): Sigma values for OKS calculation, either OKS_SIGMA or ones divided by number of keypoints.
@@ -45,8 +46,7 @@ class Pose3dValidator(DetectionValidator):
     """
 
     def __init__(self, dataloader=None, save_dir=None, args=None, _callbacks=None) -> None:
-        """
-        Initialize a Pose3dValidator object for 3D pose estimation validation.
+        """Initialize a Pose3dValidator object for 3D pose estimation validation.
 
         This validator is specifically designed for 3D pose estimation tasks, handling keypoints, bone orientations,
         and implementing specialized metrics for pose3d evaluation.
@@ -79,7 +79,7 @@ class Pose3dValidator(DetectionValidator):
                 "See https://github.com/ultralytics/ultralytics/issues/4031."
             )
 
-    def preprocess(self, batch: Dict[str, Any]) -> Dict[str, Any]:
+    def preprocess(self, batch: dict[str, Any]) -> dict[str, Any]:
         """Preprocess batch by converting keypoints and bones data to float and moving to the device."""
         batch = super().preprocess(batch)
         batch["keypoints"] = batch["keypoints"].to(self.device).float()
@@ -105,8 +105,7 @@ class Pose3dValidator(DetectionValidator):
         )
 
     def init_metrics(self, model: torch.nn.Module) -> None:
-        """
-        Initialize evaluation metrics for YOLO pose validation.
+        """Initialize evaluation metrics for YOLO pose validation.
 
         Args:
             model (torch.nn.Module): Model to validate.
@@ -118,9 +117,8 @@ class Pose3dValidator(DetectionValidator):
         nkpt = self.kpt_shape[0]
         self.sigma = OKS_SIGMA if is_pose else np.ones(nkpt) / nkpt
 
-    def postprocess(self, preds: torch.Tensor) -> Dict[str, torch.Tensor]:
-        """
-        Postprocess YOLO predictions to extract and reshape keypoints and bones for pose3d.
+    def postprocess(self, preds: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Postprocess YOLO predictions to extract and reshape keypoints and bones for pose3d.
 
         The base detector returns a dict with 'extra' containing all task-specific outputs.
         For pose3d, 'extra' packs [kpt_flat, bone_flat]. We split and reshape both.
@@ -138,9 +136,8 @@ class Pose3dValidator(DetectionValidator):
             pred["bones"] = extra[:, kpt_len : kpt_len + bone_len].view(-1, *self.bone_shape)
         return preds
 
-    def _prepare_batch(self, si: int, batch: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Prepare a batch for processing by converting keypoints to float and scaling to original dimensions.
+    def _prepare_batch(self, si: int, batch: dict[str, Any]) -> dict[str, Any]:
+        """Prepare a batch for processing by converting keypoints to float and scaling to original dimensions.
 
         Args:
             si (int): Batch index.
@@ -163,19 +160,19 @@ class Pose3dValidator(DetectionValidator):
         pbatch["bones"] = batch["bones"][batch["batch_idx"] == si]
         return pbatch
 
-    def _process_batch(self, preds: Dict[str, torch.Tensor], batch: Dict[str, Any]) -> Dict[str, np.ndarray]:
-        """
-        Return correct prediction matrix by computing Intersection over Union (IoU) between detections and ground truth.
+    def _process_batch(self, preds: dict[str, torch.Tensor], batch: dict[str, Any]) -> dict[str, np.ndarray]:
+        """Return correct prediction matrix by computing Intersection over Union (IoU) between detections and ground
+        truth.
 
         Args:
             preds (Dict[str, torch.Tensor]): Dictionary containing prediction data with keys 'cls' for class predictions
                 and 'keypoints' for keypoint predictions.
-            batch (Dict[str, Any]): Dictionary containing ground truth data with keys 'cls' for class labels,
-                'bboxes' for bounding boxes, and 'keypoints' for keypoint annotations.
+            batch (Dict[str, Any]): Dictionary containing ground truth data with keys 'cls' for class labels, 'bboxes'
+                for bounding boxes, and 'keypoints' for keypoint annotations.
 
         Returns:
-            (Dict[str, np.ndarray]): Dictionary containing the correct prediction matrix including 'tp_p' for pose
-                true positives across 10 IoU levels.
+            (Dict[str, np.ndarray]): Dictionary containing the correct prediction matrix including 'tp_p' for pose true
+                positives across 10 IoU levels.
 
         Notes:
             `0.53` scale factor used in area computation is referenced from
@@ -191,16 +188,15 @@ class Pose3dValidator(DetectionValidator):
             iou = kpt_iou(batch["keypoints"], preds["keypoints"], sigma=self.sigma, area=area)
             tp_p = self.match_predictions(preds["cls"], gt_cls, iou).cpu().numpy()
         tp.update({"tp_p": tp_p})  # update tp with kpts IoU
-        
+
         # Add bone orientation metrics
         if "bones" in preds and "bones" in batch:
             self._add_bone_metrics(preds, batch)
-        
+
         return tp
 
-    def _add_bone_metrics(self, preds: Dict[str, torch.Tensor], batch: Dict[str, Any]) -> None:
-        """
-        Add bone orientation metrics to the metrics object.
+    def _add_bone_metrics(self, preds: dict[str, torch.Tensor], batch: dict[str, Any]) -> None:
+        """Add bone orientation metrics to the metrics object.
 
         Args:
             preds: Dictionary containing predictions with 'bones' key
@@ -278,12 +274,12 @@ class Pose3dValidator(DetectionValidator):
         except Exception as e:
             LOGGER.warning(f"Failed to add bone metrics: {e}")
 
-    def save_one_txt(self, predn: Dict[str, torch.Tensor], save_conf: bool, shape: Tuple[int, int], file: Path) -> None:
-        """
-        Save YOLO pose detections to a text file in normalized coordinates.
+    def save_one_txt(self, predn: dict[str, torch.Tensor], save_conf: bool, shape: tuple[int, int], file: Path) -> None:
+        """Save YOLO pose detections to a text file in normalized coordinates.
 
         Args:
-            predn (Dict[str, torch.Tensor]): Dictionary containing predictions with keys 'bboxes', 'conf', 'cls' and 'keypoints.
+            predn (Dict[str, torch.Tensor]): Dictionary containing predictions with keys 'bboxes', 'conf', 'cls' and
+                'keypoints.
             save_conf (bool): Whether to save confidence scores.
             shape (Tuple[int, int]): Shape of the original image (height, width).
             file (Path): Output file path to save detections.
@@ -302,16 +298,15 @@ class Pose3dValidator(DetectionValidator):
             keypoints=predn["keypoints"],
         ).save_txt(file, save_conf=save_conf)
 
-    def pred_to_json(self, predn: Dict[str, torch.Tensor], pbatch: Dict[str, Any]) -> None:
-        """
-        Convert YOLO predictions to COCO JSON format.
+    def pred_to_json(self, predn: dict[str, torch.Tensor], pbatch: dict[str, Any]) -> None:
+        """Convert YOLO predictions to COCO JSON format.
 
         This method takes prediction tensors and a filename, converts the bounding boxes from YOLO format
         to COCO format, and appends the results to the internal JSON dictionary (self.jdict).
 
         Args:
-            predn (Dict[str, torch.Tensor]): Prediction dictionary containing 'bboxes', 'conf', 'cls',
-                and 'keypoints' tensors.
+            predn (Dict[str, torch.Tensor]): Prediction dictionary containing 'bboxes', 'conf', 'cls', and 'keypoints'
+                tensors.
             pbatch (Dict[str, Any]): Batch dictionary containing 'imgsz', 'ori_shape', 'ratio_pad', and 'im_file'.
 
         Notes:
@@ -329,7 +324,7 @@ class Pose3dValidator(DetectionValidator):
         for i, k in enumerate(kpts.flatten(1, 2).tolist()):
             self.jdict[-len(kpts) + i]["keypoints"] = k  # keypoints
 
-    def eval_json(self, stats: Dict[str, Any]) -> Dict[str, Any]:
+    def eval_json(self, stats: dict[str, Any]) -> dict[str, Any]:
         """Evaluate object detection model using COCO JSON format."""
         anno_json = self.data["path"] / "annotations/person_keypoints_val2017.json"  # annotations
         pred_json = self.save_dir / "predictions.json"  # predictions
