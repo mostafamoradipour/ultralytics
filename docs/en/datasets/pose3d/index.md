@@ -44,15 +44,15 @@ Pose3D requires **both** keypoint and bone shapes, and **`flip_idx`** if you use
 
 Required keys:
 
-| Key | Description |
-| --- | ----------- |
-| `path` | Dataset root directory |
-| `train` / `val` | Relative paths to image folders or image list files |
-| `nc` | Number of classes |
-| `names` | Class id → name map |
-| `kpt_shape` | `[num_keypoints, dims]` — use `3` for x, y, visibility |
-| `bone_shape` | `[num_bones, 3]` — unit vector dimensions |
-| `flip_idx` | Keypoint index map after horizontal flip (COCO-17 symmetric pairs) |
+| Key             | Description                                                        |
+| --------------- | ------------------------------------------------------------------ |
+| `path`          | Dataset root directory                                             |
+| `train` / `val` | Relative paths to image folders or image list files                |
+| `nc`            | Number of classes                                                  |
+| `names`         | Class id → name map                                                |
+| `kpt_shape`     | `[num_keypoints, dims]` — use `3` for x, y, visibility             |
+| `bone_shape`    | `[num_bones, 3]` — unit vector dimensions                          |
+| `flip_idx`      | Keypoint index map after horizontal flip (COCO-17 symmetric pairs) |
 
 Optional: project-specific YAML at `datasets/panoptic.yaml` with `path: datasets/Panoptic-YOLO` when training from this repository layout.
 
@@ -61,12 +61,12 @@ Optional: project-specific YAML at `datasets/panoptic.yaml` with `path: datasets
 The reference Panoptic converter uses **COCO-17** joints and **13** bones (limbs, torso, neck, head). Indices match `pose3d-sample.yaml` comments:
 
 | Index | Bone (approximate) |
-| ----- | ------------------- |
-| 0 | Nose → neck |
-| 1–2 | Neck → shoulders |
-| 3–6 | Arm segments |
-| 7–8 | Neck → hips |
-| 9–12 | Leg segments |
+| ----- | ------------------ |
+| 0     | Nose → neck        |
+| 1–2   | Neck → shoulders   |
+| 3–6   | Arm segments       |
+| 7–8   | Neck → hips        |
+| 9–12  | Leg segments       |
 
 Custom datasets may define a different `bone_shape` if the model YAML and labels stay consistent.
 

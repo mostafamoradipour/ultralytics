@@ -4,4 +4,4 @@ from .predict import Pose3dPredictor
 from .train import Pose3dTrainer
 from .val import Pose3dValidator
 
-__all__ = "Pose3dTrainer", "Pose3dValidator", "Pose3dPredictor"
+__all__ = "Pose3dPredictor", "Pose3dTrainer", "Pose3dValidator"

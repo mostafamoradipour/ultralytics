@@ -261,9 +261,9 @@ See the [Pose Estimation Docs](https://docs.ultralytics.com/tasks/pose) for usag
 
 See the [Pose3D Docs](https://docs.ultralytics.com/tasks/pose3d/) for usage examples. Pose3D models predict 2D keypoints and 3D bone orientation unit vectors in camera coordinates. Sample weights are provided for people class datasets.
 
-| Model                                                                                              | size<br><sup>(pixels) | Notes                                          |
-| -------------------------------------------------------------------------------------------------- | --------------------- | ---------------------------------------------- |
-| [YOLO11n-pose3d](https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n-pose3d.pt) | 640                   | 2D keypoints + 3D bone orientations (person)  |
+| Model                                                                                              | size<br><sup>(pixels) | Notes                                        |
+| -------------------------------------------------------------------------------------------------- | --------------------- | -------------------------------------------- |
+| [YOLO11n-pose3d](https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n-pose3d.pt) | 640                   | 2D keypoints + 3D bone orientations (person) |
 
 - Pose3D tasks output both 2D keypoints and per-bone 3D unit vectors aligned to camera coordinates.
 - Vertical flip, rotation, shear, and perspective are disabled for Pose3D to preserve 3D bone directions; safe augmentations (translation, scale, mosaic, MixUp/CutMix, color, horizontal flip) remain enabled.
