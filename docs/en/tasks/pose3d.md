@@ -31,8 +31,8 @@ Camera coordinates (default convention):
 
 Pose3D model configs live alongside other YOLO11 tasks, for example [`yolo11-pose3d.yaml`](https://github.com/ultralytics/ultralytics/blob/main/ultralytics/cfg/models/11/yolo11-pose3d.yaml).
 
-| Model | size | Notes |
-| ----- | ---- | ----- |
+| Model                                                                                              | size | Notes                                        |
+| -------------------------------------------------------------------------------------------------- | ---- | -------------------------------------------- |
 | [YOLO11n-pose3d](https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n-pose3d.pt) | 640+ | 2D keypoints + 3D bone orientations (person) |
 
 Pretrained weights download automatically on first use. For project-specific checkpoints, place weights under `weights/` and pass the path to `model=`.
@@ -79,14 +79,14 @@ Train on a Pose3D dataset such as [Panoptic (converted)](../datasets/pose3d/pano
 
 `Pose3dTrainer` supports flexible `freeze` options for staged training:
 
-| `freeze` value | Effect |
-| -------------- | ------ |
-| `int` (e.g. `11`) | Freeze backbone layers `0 … n-1` |
-| List of `int` | Freeze specific layer indices |
-| `"cv2"`, `"cv3"` | Freeze detection box and class heads |
-| `"cv4"` | Freeze 2D keypoint head |
-| `"cv5"` | Freeze 3D bone head |
-| Mixed list | Combine indices and head names |
+| `freeze` value    | Effect                               |
+| ----------------- | ------------------------------------ |
+| `int` (e.g. `11`) | Freeze backbone layers `0 … n-1`     |
+| List of `int`     | Freeze specific layer indices        |
+| `"cv2"`, `"cv3"`  | Freeze detection box and class heads |
+| `"cv4"`           | Freeze 2D keypoint head              |
+| `"cv5"`           | Freeze 3D bone head                  |
+| Mixed list        | Combine indices and head names       |
 
 Example progression (detection → pose → bone → full fine-tune) is described in [Pose3D training on Panoptic](../guides/pose3d-training-panoptic.md).
 

@@ -4,52 +4,52 @@ New Pose3D pages were added under `docs/en/` in Ultralytics-compatible style. So
 
 ## New pages
 
-| Path | Purpose |
-| ---- | ------- |
-| `docs/en/tasks/pose3d.md` | Task guide (train, val, predict, export, FAQ) |
-| `docs/en/datasets/pose3d/index.md` | Label format, YAML, usage |
-| `docs/en/datasets/pose3d/panoptic.md` | CMU Panoptic conversion and training |
-| `docs/en/guides/pose3d-augmentation.md` | Safe/unsafe augmentations |
-| `docs/en/guides/pose3d-training-panoptic.md` | Staged fine-tuning workflow |
-| `docs/en/reference/models/yolo/pose3d/{train,val,predict}.md` | API reference stubs |
-| `ultralytics/cfg/datasets/panoptic.yaml` | Standard dataset YAML for `--8<--` includes |
+| Path                                                          | Purpose                                       |
+| ------------------------------------------------------------- | --------------------------------------------- |
+| `docs/en/tasks/pose3d.md`                                     | Task guide (train, val, predict, export, FAQ) |
+| `docs/en/datasets/pose3d/index.md`                            | Label format, YAML, usage                     |
+| `docs/en/datasets/pose3d/panoptic.md`                         | CMU Panoptic conversion and training          |
+| `docs/en/guides/pose3d-augmentation.md`                       | Safe/unsafe augmentations                     |
+| `docs/en/guides/pose3d-training-panoptic.md`                  | Staged fine-tuning workflow                   |
+| `docs/en/reference/models/yolo/pose3d/{train,val,predict}.md` | API reference stubs                           |
+| `ultralytics/cfg/datasets/panoptic.yaml`                      | Standard dataset YAML for `--8<--` includes   |
 
 ## `mkdocs.yml` navigation
 
 After each `- Pose: tasks/pose.md` line under **Tasks**, add:
 
 ```yaml
-          - Pose3D: tasks/pose3d.md
+- Pose3D: tasks/pose3d.md
 ```
 
 After `      - Pose: tasks/pose.md` (top-level Tasks section), add:
 
 ```yaml
-      - Pose3D: tasks/pose3d.md
+- Pose3D: tasks/pose3d.md
 ```
 
 Under **Datasets → Pose**, add a **Pose3D** section:
 
 ```yaml
-      - Pose3D:
-          - datasets/pose3d/index.md
-          - Panoptic: datasets/pose3d/panoptic.md
+- Pose3D:
+      - datasets/pose3d/index.md
+      - Panoptic: datasets/pose3d/panoptic.md
 ```
 
 Under **Guides**, after `YOLO Data Augmentation`:
 
 ```yaml
-      - Pose3D Augmentation: guides/pose3d-augmentation.md
-      - Pose3D Training (Panoptic): guides/pose3d-training-panoptic.md
+- Pose3D Augmentation: guides/pose3d-augmentation.md
+- Pose3D Training (Panoptic): guides/pose3d-training-panoptic.md
 ```
 
 Under **Reference → models → yolo**, after `pose`:
 
 ```yaml
-              - pose3d:
-                  - predict: reference/models/yolo/pose3d/predict.md
-                  - train: reference/models/yolo/pose3d/train.md
-                  - val: reference/models/yolo/pose3d/val.md
+- pose3d:
+      - predict: reference/models/yolo/pose3d/predict.md
+      - train: reference/models/yolo/pose3d/train.md
+      - val: reference/models/yolo/pose3d/val.md
 ```
 
 ## `docs/en/tasks/index.md`
@@ -83,7 +83,7 @@ Add `flip_idx` and doc header (match `ultralytics/cfg/datasets/panoptic.yaml`).
 ## Build docs locally
 
 ```bash
-pip install -r docs/requirements.txt  # if needed
+pip install -r docs/requirements.txt # if needed
 mkdocs serve -f mkdocs.yml
 ```
 

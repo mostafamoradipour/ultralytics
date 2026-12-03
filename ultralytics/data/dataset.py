@@ -113,7 +113,7 @@ class YOLODataset(BaseDataset):
         """
         self.use_segments = task == "segment"
         self.use_keypoints = (task == "pose") | (task == "pose3d")
-        self.use_bones = (task == "pose3d")
+        self.use_bones = task == "pose3d"
         self.use_obb = task == "obb"
         self.data = data
         nkpt, ndim = self.data.get("kpt_shape", (0, 0))
@@ -477,7 +477,9 @@ class YOLODataset(BaseDataset):
             segments = np.stack(resample_segments(segments, n=segment_resamples), axis=0)
         else:
             segments = np.zeros((0, segment_resamples, 2), dtype=np.float32)
-        label["instances"] = Instances(bboxes, segments, keypoints, bones, bbox_format=bbox_format, normalized=normalized)
+        label["instances"] = Instances(
+            bboxes, segments, keypoints, bones, bbox_format=bbox_format, normalized=normalized
+        )
         return label
 
     @staticmethod

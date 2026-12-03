@@ -24,7 +24,6 @@ from ultralytics.nn.modules import (
     C3TR,
     ELAN1,
     OBB,
-    OBB26,
     PSA,
     SPP,
     SPPELAN,
@@ -100,8 +99,8 @@ from ultralytics.utils.loss import (
     v8ClassificationLoss,
     v8DetectionLoss,
     v8OBBLoss,
-    v8PoseLoss,
     v8Pose3dLoss,
+    v8PoseLoss,
     v8SegmentationLoss,
 )
 from ultralytics.utils.ops import make_divisible
@@ -561,7 +560,9 @@ class DetectionModel(BaseModel):
                 """Perform a forward pass through the model, handling different Detect subclass types accordingly."""
                 if self.end2end:
                     return self.forward(x)["one2many"]
-                return self.forward(x)[0] if isinstance(m, (Segment, YOLOESegment, Pose, Pose3d, OBB)) else self.forward(x)
+                return (
+                    self.forward(x)[0] if isinstance(m, (Segment, YOLOESegment, Pose, Pose3d, OBB)) else self.forward(x)
+                )
 
             self.model.eval()  # Avoid changing batch statistics until training begins
             m.training = True  # Setting it to True to properly return strides
@@ -879,11 +880,10 @@ class DepthModel(DetectionModel):
 
 
 class Pose3dModel(DetectionModel):
-    """
-    YOLO Pose3d model for 3D pose estimation.
+    """YOLO Pose3d model for 3D pose estimation.
 
-    This class extends DetectionModel to handle 3D human pose estimation tasks, providing specialized
-    loss computation for keypoint detection and bone orientation estimation.
+    This class extends DetectionModel to handle 3D human pose estimation tasks, providing specialized loss computation
+    for keypoint detection and bone orientation estimation.
 
     Attributes:
         kpt_shape (tuple): Shape of keypoints data (num_keypoints, num_dimensions).
@@ -899,9 +899,16 @@ class Pose3dModel(DetectionModel):
         >>> results = model.predict(image_tensor)
     """
 
-    def __init__(self, cfg="yolo11n-pose3d.yaml", ch=3, nc=None, data_kpt_shape=(None, None), data_bone_shape=(None, None), verbose=True):
-        """
-        Initialize Ultralytics YOLO Pose3d model.
+    def __init__(
+        self,
+        cfg="yolo11n-pose3d.yaml",
+        ch=3,
+        nc=None,
+        data_kpt_shape=(None, None),
+        data_bone_shape=(None, None),
+        verbose=True,
+    ):
+        """Initialize Ultralytics YOLO Pose3d model.
 
         Args:
             cfg (str | dict): Model configuration file path or dictionary.
@@ -2130,7 +2137,9 @@ def parse_model(d, ch, verbose=True):
     legacy = True  # backward compatibility for v3/v5/v8/v9 models
     max_channels = float("inf")
     nc, act, scales = (d.get(x) for x in ("nc", "activation", "scales"))
-    depth, width, kpt_shape, bone_shape = (d.get(x, 1.0) for x in ("depth_multiple", "width_multiple", "kpt_shape", "bone_shape"))
+    depth, width, kpt_shape, bone_shape = (
+        d.get(x, 1.0) for x in ("depth_multiple", "width_multiple", "kpt_shape", "bone_shape")
+    )
     if scales:
         scale = d.get("scale")
         if not scale:
@@ -2373,7 +2382,7 @@ def guess_model_task(model):
         if "pose" in m:
             return "pose"
         if m == "pose3d":
-            return 'pose3d'
+            return "pose3d"
         if m == "obb":
             return "obb"
         if "depth" in m:
