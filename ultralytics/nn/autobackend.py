@@ -11,11 +11,11 @@ import numpy as np
 import torch
 from torch import nn
 
-from ultralytics.utils import LINUX, LOGGER, WINDOWS
+from ultralytics.utils import LINUX, LOGGER
 from ultralytics.utils.checks import check_suffix
 from ultralytics.utils.downloads import is_url
 from ultralytics.utils.plotting import Colors
-from ultralytics.utils.torch_utils import TORCH_1_10, TORCH_1_13, select_device, smart_inference_mode
+from ultralytics.utils.torch_utils import TORCH_1_10, select_device, smart_inference_mode
 
 from .backends import (
     AscendBackend,
@@ -260,13 +260,13 @@ class AutoBackend(nn.Module):
 
             # Common PyTorch model processing
             if hasattr(model, "kpt_shape"):
-                kpt_shape = model.kpt_shape  # pose-only
+                pass  # pose-only
             if hasattr(model, "bone_shape"):
-                bone_shape = model.bone_shape  # pose3d-only
-            stride = max(int(model.stride.max()), 32)  # model stride
-            names = model.module.names if hasattr(model, "module") else model.names  # get class names
+                pass  # pose3d-only
+            max(int(model.stride.max()), 32)  # model stride
+            model.module.names if hasattr(model, "module") else model.names  # get class names
             model.half() if fp16 else model.float()
-            ch = model.yaml.get("channels", 3)
+            model.yaml.get("channels", 3)
             for p in model.parameters():
                 p.requires_grad = False
             self.model = model  # explicitly assign for to(), cpu(), cuda(), half()
@@ -372,7 +372,7 @@ class AutoBackend(nn.Module):
             LOGGER.info(
                 f"Using OpenVINO {inference_mode} mode for batch={batch} inference on {', '.join(ov_compiled_model.get_property('EXECUTION_DEVICES'))}..."
             )
-            input_name = ov_compiled_model.input().get_any_name()
+            ov_compiled_model.input().get_any_name()
 
         # TensorRT
         elif engine:
@@ -409,9 +409,9 @@ class AutoBackend(nn.Module):
             # Model context
             try:
                 context = model.create_execution_context()
-            except Exception as e:  # model is None
+            except Exception:  # model is None
                 LOGGER.error(f"TensorRT model exported with a different version than {trt.__version__}\n")
-                raise e
+                raise
 
             bindings = OrderedDict()
             output_names = []
@@ -448,7 +448,7 @@ class AutoBackend(nn.Module):
                     shape = tuple(context.get_binding_shape(i))
                 im = torch.from_numpy(np.empty(shape, dtype=dtype)).to(device)
                 bindings[name] = Binding(name, dtype, shape, im, int(im.data_ptr()))
-            binding_addrs = OrderedDict((n, d.ptr) for n, d in bindings.items())
+            OrderedDict((n, d.ptr) for n, d in bindings.items())
 
         # CoreML
         elif coreml:
@@ -487,7 +487,7 @@ class AutoBackend(nn.Module):
             gd = tf.Graph().as_graph_def()  # TF GraphDef
             with open(w, "rb") as f:
                 gd.ParseFromString(f.read())
-            frozen_func = wrap_frozen_graph(gd, inputs="x:0", outputs=gd_outputs(gd))
+            wrap_frozen_graph(gd, inputs="x:0", outputs=gd_outputs(gd))
             try:  # find metadata in SavedModel alongside GraphDef
                 metadata = next(Path(w).resolve().parent.rglob(f"{Path(w).stem}_saved_model*/metadata.yaml"))
             except StopIteration:
@@ -516,8 +516,8 @@ class AutoBackend(nn.Module):
                 LOGGER.info(f"Loading {w} for TensorFlow Lite inference...")
                 interpreter = Interpreter(model_path=w)  # load TFLite model
             interpreter.allocate_tensors()  # allocate
-            input_details = interpreter.get_input_details()  # inputs
-            output_details = interpreter.get_output_details()  # outputs
+            interpreter.get_input_details()  # inputs
+            interpreter.get_output_details()  # outputs
             # Load metadata
             try:
                 with zipfile.ZipFile(w, "r") as zf:
@@ -562,7 +562,7 @@ class AutoBackend(nn.Module):
             if cuda:
                 config.enable_use_gpu(memory_pool_init_size_mb=2048, device_id=0)
             predictor = pdi.create_predictor(config)
-            input_handle = predictor.get_input_handle(predictor.get_input_names()[0])
+            predictor.get_input_handle(predictor.get_input_names()[0])
             output_names = predictor.get_output_names()
             metadata = w / "metadata.yaml"
 
@@ -646,7 +646,7 @@ class AutoBackend(nn.Module):
                 raise FileNotFoundError(f"No .axm file found in: {w}")
             w = found
 
-            ax_model = op.load(str(w))
+            op.load(str(w))
             metadata = w.parent / "metadata.yaml"
 
         # ExecuTorch
@@ -694,17 +694,17 @@ class AutoBackend(nn.Module):
                     metadata[k] = int(v)
                 elif k in {"imgsz", "names", "kpt_shape", "kpt_names", "bone_shape", "args"} and isinstance(v, str):
                     metadata[k] = ast.literal_eval(v)
-            stride = metadata["stride"]
-            task = metadata["task"]
+            metadata["stride"]
+            metadata["task"]
             batch = metadata["batch"]
-            imgsz = metadata["imgsz"]
-            names = metadata["names"]
-            kpt_shape = metadata.get("kpt_shape")
-            kpt_names = metadata.get("kpt_names")
-            bone_shape = metadata.get("bone_shape")
+            metadata["imgsz"]
+            metadata["names"]
+            metadata.get("kpt_shape")
+            metadata.get("kpt_names")
+            metadata.get("bone_shape")
             end2end = metadata.get("args", {}).get("nms", False)
             dynamic = metadata.get("args", {}).get("dynamic", dynamic)
-            ch = metadata.get("channels", 3)
+            metadata.get("channels", 3)
         elif not (pt or triton or nn_module):
             LOGGER.warning(f"Metadata not found for 'model={w}'")
 

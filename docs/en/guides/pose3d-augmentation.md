@@ -16,25 +16,25 @@ Pose3D labels include **3D bone unit vectors in camera space**. Many image-space
 
 ## Safe augmentations
 
-| Augmentation | Bone impact | Typical setting |
-| ------------ | ----------- | --------------- |
-| Translation | None (image-only) | `translate: 0.1` |
-| Scale | None (unit vectors) | `scale: 0.5` |
-| Mosaic | None per view | `mosaic: 0.3–1.0` |
-| MixUp / CutMix | Linear blend; bones stay with instance | `mixup` / `cutmix: 0.1` |
-| HSV color | None | `hsv_h/s/v` defaults |
-| Horizontal flip | **Negates bone X**; swaps keypoints via `flip_idx` | `fliplr: 0.5` |
+| Augmentation    | Bone impact                                        | Typical setting         |
+| --------------- | -------------------------------------------------- | ----------------------- |
+| Translation     | None (image-only)                                  | `translate: 0.1`        |
+| Scale           | None (unit vectors)                                | `scale: 0.5`            |
+| Mosaic          | None per view                                      | `mosaic: 0.3–1.0`       |
+| MixUp / CutMix  | Linear blend; bones stay with instance             | `mixup` / `cutmix: 0.1` |
+| HSV color       | None                                               | `hsv_h/s/v` defaults    |
+| Horizontal flip | **Negates bone X**; swaps keypoints via `flip_idx` | `fliplr: 0.5`           |
 
 Horizontal flip requires `flip_idx` in the dataset YAML (see [Pose3D datasets](../datasets/pose3d/index.md)).
 
 ## Unsafe or disabled augmentations
 
-| Augmentation | Status | Config |
-| ------------ | ------ | ------ |
-| Rotation (`degrees`) | Not applied to bones | `degrees: 0.0` |
-| Shear | Invalidates calibration | `shear: 0.0` |
-| Perspective | Changes intrinsics | `perspective: 0.0` |
-| Vertical flip | Needs Y/Z sign rules | `flipud: 0.0` |
+| Augmentation         | Status                  | Config             |
+| -------------------- | ----------------------- | ------------------ |
+| Rotation (`degrees`) | Not applied to bones    | `degrees: 0.0`     |
+| Shear                | Invalidates calibration | `shear: 0.0`       |
+| Perspective          | Changes intrinsics      | `perspective: 0.0` |
+| Vertical flip        | Needs Y/Z sign rules    | `flipud: 0.0`      |
 
 ## Recommended presets
 
