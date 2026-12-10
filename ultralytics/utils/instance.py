@@ -358,8 +358,8 @@ class Instances:
 
         Args:
             h (int): Image height.
-        
-        Note:
+
+        Notes:
             For pose3d tasks, vertical flip is disabled as it would incorrectly transform
             3D bone orientations in camera coordinate system. Bones remain unchanged.
         """
@@ -495,7 +495,9 @@ class Instances:
                 self.bones = self.bones[good]
         return good
 
-    def update(self, bboxes: np.ndarray, segments: np.ndarray = None, keypoints: np.ndarray = None, bones: np.ndarray = None):
+    def update(
+        self, bboxes: np.ndarray, segments: np.ndarray = None, keypoints: np.ndarray = None, bones: np.ndarray = None
+    ):
         """Update instance variables.
 
         Args:

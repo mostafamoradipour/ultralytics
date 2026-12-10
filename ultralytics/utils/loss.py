@@ -10,10 +10,9 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from ultralytics.utils.metrics import CITYSCAPES_WEIGHT, OKS_SIGMA, RLE_WEIGHT
+from ultralytics.utils.metrics import CITYSCAPES_WEIGHT, OKS_SIGMA
 from ultralytics.utils.ops import crop_mask, xywh2xyxy, xyxy2xywh
 from ultralytics.utils.tal import (
-    PoseTaskAlignedAssigner,
     RotatedTaskAlignedAssigner,
     SegTaskAlignedAssigner,
     TaskAlignedAssigner,
@@ -850,9 +849,8 @@ class v8Pose3dLoss(v8PoseLoss):
         self.bone_loss_fn = nn.MSELoss()  # or F.cosine_similarity-based loss
 
     def __call__(self, preds: Any, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
-        """
-        preds: (feats, pred_kpts, pred_bones)
-        batch: must include "keypoints" and "bones" (ground truth normalized 3D vectors)
+        """preds: (feats, pred_kpts, pred_bones) batch: must include "keypoints" and "bones" (ground truth normalized 3D
+        vectors).
         """
         loss = torch.zeros(6, device=self.device)  # add one extra for bones
         feats, pred_kpts, pred_bones = preds if isinstance(preds[0], list) else preds[1]
@@ -926,18 +924,17 @@ class v8Pose3dLoss(v8PoseLoss):
         self,
         masks: torch.Tensor,
         target_gt_idx: torch.Tensor,
-        bones: torch.Tensor,             # (N_bones_in_batch, N_bones_per_object, bone_dim=3)
+        bones: torch.Tensor,  # (N_bones_in_batch, N_bones_per_object, bone_dim=3)
         batch_idx: torch.Tensor,
-        pred_bones: torch.Tensor          # (BS, N_anchors, N_bones_per_object, bone_dim)
+        pred_bones: torch.Tensor,  # (BS, N_anchors, N_bones_per_object, bone_dim)
     ) -> torch.Tensor:
-        """
-        Calculate the bones loss for the model.
+        """Calculate the bones loss for the model.
 
         Args:
             masks (torch.Tensor): Binary mask tensor for matched anchors, shape (BS, N_anchors).
             target_gt_idx (torch.Tensor): Anchor-to-GT mapping, shape (BS, N_anchors).
-            bones (torch.Tensor): GT bones in 3D (unit vectors or offsets),
-                                shape (N_bones_in_batch, N_bones_per_object, 3).
+            bones (torch.Tensor): GT bones in 3D (unit vectors or offsets), shape (N_bones_in_batch, N_bones_per_object,
+                3).
             batch_idx (torch.Tensor): Batch index for bones, shape (N_bones_in_batch, 1).
             pred_bones (torch.Tensor): Predicted bones, shape (BS, N_anchors, N_bones_per_object, 3).
 
@@ -951,10 +948,7 @@ class v8Pose3dLoss(v8PoseLoss):
         max_bones = torch.unique(batch_idx, return_counts=True)[1].max()
 
         # Allocate padded tensor for batched bones
-        batched_bones = torch.zeros(
-            (batch_size, max_bones, bones.shape[1], bones.shape[2]),
-            device=bones.device
-        )
+        batched_bones = torch.zeros((batch_size, max_bones, bones.shape[1], bones.shape[2]), device=bones.device)
 
         # Fill in batched bones (TODO: vectorize later)
         for i in range(batch_size):
@@ -965,15 +959,13 @@ class v8Pose3dLoss(v8PoseLoss):
         target_gt_idx_expanded = target_gt_idx.unsqueeze(-1).unsqueeze(-1)
 
         # Select bones for matched anchors
-        selected_bones = batched_bones.gather(
-            1, target_gt_idx_expanded.expand(-1, -1, bones.shape[1], bones.shape[2])
-        )
+        selected_bones = batched_bones.gather(1, target_gt_idx_expanded.expand(-1, -1, bones.shape[1], bones.shape[2]))
 
-        bone_loss = torch.tensor(0., device=bones.device)
+        bone_loss = torch.tensor(0.0, device=bones.device)
 
         if masks.any():
-            gt_bones = selected_bones[masks]       # (N_pos, N_bones_per_object, 3)
-            pred_bones_pos = pred_bones[masks]     # (N_pos, N_bones_per_object, 3)
+            gt_bones = selected_bones[masks]  # (N_pos, N_bones_per_object, 3)
+            pred_bones_pos = pred_bones[masks]  # (N_pos, N_bones_per_object, 3)
 
             # If bones are unit vectors, normalize predictions before loss
             gt_bones = torch.nn.functional.normalize(gt_bones, dim=-1)

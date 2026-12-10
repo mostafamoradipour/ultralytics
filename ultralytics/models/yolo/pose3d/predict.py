@@ -5,11 +5,10 @@ from ultralytics.utils import DEFAULT_CFG, LOGGER, ops
 
 
 class Pose3dPredictor(DetectionPredictor):
-    """
-    A class extending the DetectionPredictor class for prediction based on a Pose3d model.
+    """A class extending the DetectionPredictor class for prediction based on a Pose3d model.
 
-    This class specializes in 3D pose estimation, handling keypoints and bone orientation detection alongside
-    standard object detection capabilities inherited from DetectionPredictor.
+    This class specializes in 3D pose estimation, handling keypoints and bone orientation detection alongside standard
+    object detection capabilities inherited from DetectionPredictor.
 
     Attributes:
         args (namespace): Configuration arguments for the predictor.
@@ -27,8 +26,7 @@ class Pose3dPredictor(DetectionPredictor):
     """
 
     def __init__(self, cfg=DEFAULT_CFG, overrides=None, _callbacks=None):
-        """
-        Initialize Pose3dPredictor for 3D pose estimation tasks.
+        """Initialize Pose3dPredictor for 3D pose estimation tasks.
 
         Sets up a Pose3dPredictor instance, configuring it for pose3d detection tasks and handling device-specific
         warnings for Apple MPS.
@@ -54,16 +52,15 @@ class Pose3dPredictor(DetectionPredictor):
             )
 
     def construct_result(self, pred, img, orig_img, img_path):
-        """
-        Construct the result object from the prediction, including keypoints and bones.
+        """Construct the result object from the prediction, including keypoints and bones.
 
         Extends the parent class implementation by extracting keypoint and bone orientation data from predictions
         and adding them to the result object.
 
         Args:
             pred (torch.Tensor): The predicted bounding boxes, scores, keypoints, and bones with shape (N, 6+K*D+B*3)
-                where N is the number of detections, K is the number of keypoints, D is the keypoint dimension,
-                and B is the number of bones.
+                where N is the number of detections, K is the number of keypoints, D is the keypoint dimension, and B is
+                the number of bones.
             img (torch.Tensor): The processed input image tensor with shape (B, C, H, W).
             orig_img (np.ndarray): The original unprocessed image as a numpy array.
             img_path (str): The path to the original image file.
@@ -75,10 +72,10 @@ class Pose3dPredictor(DetectionPredictor):
         result = super().construct_result(pred, img, orig_img, img_path)
         # Extract keypoints from prediction and reshape according to model's keypoint shape
         kpt_len = self.model.kpt_shape[0] * self.model.kpt_shape[1]
-        pred_kpts = pred[:, 6:6+kpt_len].view(len(pred), *self.model.kpt_shape)
+        pred_kpts = pred[:, 6 : 6 + kpt_len].view(len(pred), *self.model.kpt_shape)
         # Scale keypoints coordinates to match the original image dimensions
         pred_kpts = ops.scale_coords(img.shape[2:], pred_kpts, orig_img.shape)
-        pred_bones = pred[:, 6+kpt_len:].view(len(pred), *self.model.bone_shape)
+        pred_bones = pred[:, 6 + kpt_len :].view(len(pred), *self.model.bone_shape)
         result.update(keypoints=pred_kpts)
         result.update(bones=pred_bones)
         return result

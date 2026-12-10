@@ -8,7 +8,7 @@
 nc: 1
 kpt_shape: [17, 3]
 bone_shape: [13, 3]
-names: {0: "person"}
+names: { 0: "person" }
 
 scales:
   n: [0.50, 0.25, 1024] # summary: 196 layers, 2908507 parameters, 2908491 gradients, 7.7 GFLOPs
