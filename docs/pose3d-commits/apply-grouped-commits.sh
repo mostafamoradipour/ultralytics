@@ -38,8 +38,8 @@ for f in \
   docs/en/reference/models/yolo/pose3d/predict.md \
   docs/POSE3D_INTEGRATION.md \
   docs/apply_pose3d_nav.sh; do
-  if [[ -f "$f" ]] && ! git ls-files --error-unmatch "$f" &>/dev/null; then
-  git add "$f" || true
+  if [[ -f "$f" ]] && ! git ls-files --error-unmatch "$f" &> /dev/null; then
+    git add "$f" || true
   fi
 done
 

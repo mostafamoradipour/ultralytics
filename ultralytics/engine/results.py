@@ -1390,15 +1390,13 @@ class Keypoints(BaseTensor):
 
 
 class Bones(BaseTensor):
-    """
-    A class for storing and manipulating detection bones (3D orientations).
-    """
+    """A class for storing and manipulating detection bones (3D orientations)."""
 
     def __init__(self, bones: Union[torch.Tensor, np.ndarray]) -> None:
         """
         Args:
-            bones (torch.Tensor | np.ndarray): Shape (num_objects, num_bones, 3).
-                                               Each row is a unit vector in camera coordinates.
+            bones (torch.Tensor | np.ndarray): Shape (num_objects, num_bones, 3). Each row is a unit vector in camera
+                coordinates.
         """
         if bones.ndim == 2:  # single object
             bones = bones[None, :]

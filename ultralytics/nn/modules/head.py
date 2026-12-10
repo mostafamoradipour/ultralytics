@@ -13,9 +13,9 @@ from torch.nn.init import constant_, xavier_uniform_
 
 from ultralytics.utils import LOGGER
 from ultralytics.utils.tal import dist2bbox, dist2rbox, make_anchors
-from ultralytics.utils.torch_utils import TORCH_1_11, fuse_conv_and_bn, interpolate_bilinear, smart_inference_mode
+from ultralytics.utils.torch_utils import TORCH_1_11, fuse_conv_and_bn, smart_inference_mode
 
-from .block import DFL, SAVPE, BNContrastiveHead, ContrastiveHead, Proto, Proto26, RealNVP, Residual, SwiGLUFFN
+from .block import DFL, SAVPE, BNContrastiveHead, ContrastiveHead, Proto, Proto26, Residual, SwiGLUFFN
 from .conv import Conv, DWConv
 from .transformer import MLP, DeformableTransformerDecoder, DeformableTransformerDecoderLayer
 from .utils import bias_init_with_prob
@@ -661,8 +661,7 @@ class Pose(Detect):
 
 
 class Pose3d(Pose):
-    """
-    YOLO Pose3d head for predicting both 2D keypoints and 3D bone orientations.
+    """YOLO Pose3d head for predicting both 2D keypoints and 3D bone orientations.
 
     Attributes:
         bone_shape (tuple): (num_bones, num_dims) for bone orientations.
@@ -683,13 +682,7 @@ class Pose3d(Pose):
         self.nb = bone_shape[0] * bone_shape[1]  # total bone values
 
         c5 = max(ch[0] // 4, self.nb)
-        self.cv5 = nn.ModuleList(
-            nn.Sequential(
-                Conv(x, c5, 3),
-                Conv(c5, c5, 3),
-                nn.Conv2d(c5, self.nb, 1)
-            ) for x in ch
-        )
+        self.cv5 = nn.ModuleList(nn.Sequential(Conv(x, c5, 3), Conv(c5, c5, 3), nn.Conv2d(c5, self.nb, 1)) for x in ch)
 
     def forward(self, x):
         bs = x[0].shape[0]  # batch size
@@ -712,10 +705,7 @@ class Pose3d(Pose):
         if self.export:
             return (*x, pred_kpt.permute(0, 2, 1), pred_bone.permute(0, 2, 1))
         else:
-            return (
-                torch.cat([x[0], pred_kpt, pred_bone], 1),
-                (x[1], kpt, pred_bone)
-            )
+            return (torch.cat([x[0], pred_kpt, pred_bone], 1), (x[1], kpt, pred_bone))
 
     def normalize_bone(self, bs: int, bone: torch.Tensor):
         bone_vectors = bone.view(bs, self.bone_shape[0], self.bone_shape[1], -1)

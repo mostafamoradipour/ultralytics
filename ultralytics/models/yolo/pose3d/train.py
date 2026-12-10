@@ -1,8 +1,10 @@
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
 
+from __future__ import annotations
+
 from copy import copy
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any
 
 from ultralytics.models import yolo
 from ultralytics.nn.tasks import Pose3dModel
@@ -11,11 +13,10 @@ from ultralytics.utils.plotting import plot_results
 
 
 class Pose3dTrainer(yolo.detect.DetectionTrainer):
-    """
-    A class extending the DetectionTrainer class for training YOLO Pose3d models.
+    """A class extending the DetectionTrainer class for training YOLO Pose3d models.
 
-    This trainer specializes in handling 3D pose estimation tasks, managing model training, validation, and visualization
-    of 2D pose keypoints alongside 3D bone orientations and bounding boxes.
+    This trainer specializes in handling 3D pose estimation tasks, managing model training, validation, and
+    visualization of 2D pose keypoints alongside 3D bone orientations and bounding boxes.
 
     Attributes:
         args (dict): Configuration arguments for training.
@@ -30,6 +31,19 @@ class Pose3dTrainer(yolo.detect.DetectionTrainer):
         plot_metrics: Generate and save training/validation metric plots.
         get_dataset: Retrieve the dataset and ensure it contains required kpt_shape and bone_shape keys.
 
+    Examples:
+        >>> from ultralytics.models.yolo.pose3d import Pose3dTrainer
+        >>> args = dict(model="yolo11n-pose3d.pt", data="panoptic.yaml", epochs=100)
+        >>> trainer = Pose3dTrainer(overrides=args)
+        >>> trainer.train()
+
+        # Freeze backbone (0-10) + detection head (cv2, cv3), train only cv4/cv5:
+        >>> args = dict(
+        ...     model="yolo11n-pose3d.pt", data="panoptic.yaml", freeze=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, "cv2", "cv3"]
+        ... )
+        >>> trainer = Pose3dTrainer(overrides=args)
+        >>> trainer.train()
+
     Notes:
         The freeze parameter supports extended options for fine-grained control:
         - int: Freeze layers 0 to n-1 (e.g., freeze=10)
@@ -42,22 +56,10 @@ class Pose3dTrainer(yolo.detect.DetectionTrainer):
             'dfl' - Freeze DFL layer (already frozen by default)
             'no_dfl' - Unfreeze DFL layer (not recommended)
         - list[mixed]: Combine int and str (e.g., freeze=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 'cv2', 'cv3'])
-
-    Examples:
-        >>> from ultralytics.models.yolo.pose3d import Pose3dTrainer
-        >>> args = dict(model="yolo11n-pose3d.pt", data="panoptic.yaml", epochs=100)
-        >>> trainer = Pose3dTrainer(overrides=args)
-        >>> trainer.train()
-
-        # Freeze backbone (0-10) + detection head (cv2, cv3), train only cv4/cv5:
-        >>> args = dict(model="yolo11n-pose3d.pt", data="panoptic.yaml", freeze=[0,1,2,3,4,5,6,7,8,9,10, "cv2", "cv3"])
-        >>> trainer = Pose3dTrainer(overrides=args)
-        >>> trainer.train()
     """
 
-    def __init__(self, cfg=DEFAULT_CFG, overrides: Optional[Dict[str, Any]] = None, _callbacks=None):
-        """
-        Initialize a Pose3dTrainer object for training YOLO Pose3d models.
+    def __init__(self, cfg=DEFAULT_CFG, overrides: dict[str, Any] | None = None, _callbacks=None):
+        """Initialize a Pose3dTrainer object for training YOLO Pose3d models.
 
         This initializes a trainer specialized for 3D pose estimation tasks, setting the task to 'pose3d' and
         handling specific configurations needed for keypoint and bone orientation detection models.
@@ -67,15 +69,15 @@ class Pose3dTrainer(yolo.detect.DetectionTrainer):
             overrides (dict, optional): Dictionary of parameter overrides for the default configuration.
             _callbacks (list, optional): List of callback functions to be executed during training.
 
-        Notes:
-            This trainer will automatically set the task to 'pose3d' regardless of what is provided in overrides.
-            A warning is issued when using Apple MPS device due to known bugs with pose models.
-
         Examples:
             >>> from ultralytics.models.yolo.pose3d import Pose3dTrainer
             >>> args = dict(model="yolo11n-pose3d.pt", data="panoptic.yaml", epochs=100)
             >>> trainer = Pose3dTrainer(overrides=args)
             >>> trainer.train()
+
+        Notes:
+            This trainer will automatically set the task to 'pose3d' regardless of what is provided in overrides.
+            A warning is issued when using Apple MPS device due to known bugs with pose models.
         """
         if overrides is None:
             overrides = {}
@@ -91,12 +93,11 @@ class Pose3dTrainer(yolo.detect.DetectionTrainer):
 
     def get_model(
         self,
-        cfg: Optional[Union[str, Path, Dict[str, Any]]] = None,
-        weights: Optional[Union[str, Path]] = None,
+        cfg: str | Path | dict[str, Any] | None = None,
+        weights: str | Path | None = None,
         verbose: bool = True,
     ) -> Pose3dModel:
-        """
-        Get Pose3d estimation model with specified configuration and weights.
+        """Get Pose3d estimation model with specified configuration and weights.
 
         Args:
             cfg (str | Path | dict, optional): Model configuration file path or dictionary.
@@ -107,7 +108,12 @@ class Pose3dTrainer(yolo.detect.DetectionTrainer):
             (Pose3dModel): Initialized Pose3d estimation model with keypoint and bone prediction heads.
         """
         model = Pose3dModel(
-            cfg, nc=self.data["nc"], ch=self.data["channels"], data_kpt_shape=self.data["kpt_shape"], data_bone_shape=self.data["bone_shape"], verbose=verbose
+            cfg,
+            nc=self.data["nc"],
+            ch=self.data["channels"],
+            data_kpt_shape=self.data["kpt_shape"],
+            data_bone_shape=self.data["bone_shape"],
+            verbose=verbose,
         )
         if weights:
             model.load(weights)
@@ -121,8 +127,7 @@ class Pose3dTrainer(yolo.detect.DetectionTrainer):
         self.model.bone_shape = self.data["bone_shape"]
 
     def _setup_train(self):
-        """
-        Build dataloaders and optimizer on correct rank process.
+        """Build dataloaders and optimizer on correct rank process.
 
         This method extends the base trainer's _setup_train to handle extended freeze parameter
         with string names like 'cv2', 'cv3', 'cv4', 'cv5'.
@@ -139,7 +144,7 @@ class Pose3dTrainer(yolo.detect.DetectionTrainer):
             freeze=['cv4', 'cv5']                  # Freeze keypoint and bone heads
             freeze=[0,1,2,3,4,5,6,7,8,9,10, 'cv2', 'cv3']  # Freeze backbone + detection, train cv4/cv5
 
-        Note:
+        Notes:
             When string components are frozen, the optimizer is rebuilt to exclude them.
             This is necessary because the base trainer's build_optimizer() adds ALL parameters
             to the optimizer, and AdamW's decoupled weight decay would still modify frozen
@@ -185,8 +190,7 @@ class Pose3dTrainer(yolo.detect.DetectionTrainer):
         return False
 
     def _parse_freeze_parameter(self, freeze_value):
-        """
-        Parse freeze parameter into layer indices and string components.
+        """Parse freeze parameter into layer indices and string components.
 
         Args:
             freeze_value: The freeze parameter value (int, str, or list)
@@ -214,8 +218,7 @@ class Pose3dTrainer(yolo.detect.DetectionTrainer):
         return layer_indices, string_components
 
     def _freeze_named_components(self, components: list):
-        """
-        Freeze specific named components in the model head.
+        """Freeze specific named components in the model head.
 
         Supported component names:
         - 'cv2': Detection box regression branch
@@ -228,7 +231,7 @@ class Pose3dTrainer(yolo.detect.DetectionTrainer):
         Args:
             components (list): List of component names to freeze.
 
-        Note:
+        Notes:
             This method also updates `self.freeze_layer_names` so that `_model_train()` will
             properly set BatchNorm layers in frozen components to eval mode. This is critical
             because BatchNorm running statistics (running_mean, running_var) are buffers, not
@@ -288,13 +291,14 @@ class Pose3dTrainer(yolo.detect.DetectionTrainer):
                 LOGGER.info(f"Freezing component '{name}'")
 
         if frozen_count > 0:
-            LOGGER.info(f"🔒 Frozen {frozen_count} parameters from components: {[c for c in components if c != 'no_dfl']}")
+            LOGGER.info(
+                f"🔒 Frozen {frozen_count} parameters from components: {[c for c in components if c != 'no_dfl']}"
+            )
         if unfrozen_count > 0:
             LOGGER.info(f"⚠️ Unfrozen {unfrozen_count} DFL parameters (not recommended)")
 
     def _rebuild_optimizer(self):
-        """
-        Rebuild the optimizer to exclude frozen parameters.
+        """Rebuild the optimizer to exclude frozen parameters.
 
         This is necessary because:
         1. The base trainer's build_optimizer() adds ALL parameters to the optimizer
@@ -379,9 +383,8 @@ class Pose3dTrainer(yolo.detect.DetectionTrainer):
         """Plot training/validation metrics."""
         plot_results(file=self.csv, on_plot=self.on_plot)  # save results.png
 
-    def get_dataset(self) -> Dict[str, Any]:
-        """
-        Retrieve the dataset and ensure it contains the required `kpt_shape` and `bone_shape` keys.
+    def get_dataset(self) -> dict[str, Any]:
+        """Retrieve the dataset and ensure it contains the required `kpt_shape` and `bone_shape` keys.
 
         Returns:
             (dict): A dictionary containing the training/validation/test dataset and category names.
@@ -393,5 +396,7 @@ class Pose3dTrainer(yolo.detect.DetectionTrainer):
         if "kpt_shape" not in data:
             raise KeyError(f"No `kpt_shape` in the {self.args.data}. See https://docs.ultralytics.com/datasets/pose3d/")
         if "bone_shape" not in data:
-            raise KeyError(f"No `bone_shape` in the {self.args.data}. See https://docs.ultralytics.com/datasets/pose3d/")
+            raise KeyError(
+                f"No `bone_shape` in the {self.args.data}. See https://docs.ultralytics.com/datasets/pose3d/"
+            )
         return data
